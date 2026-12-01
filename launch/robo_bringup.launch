@@ -1,0 +1,36 @@
+<launch>
+  <!-- PC EMBARCADO DO PIONEER (ROS Hydro, 192.168.1.100 = ROS Master).
+       Drivers: RosAria (base) + SICK LMS291 (RS232) + TF base_link->laser.
+       Portas validadas na Tarefa 3: ttyS0 = Pioneer, ttyS1 = LMS291. -->
+  <arg name="pioneer_port" default="/dev/ttyS0"/>
+  <arg name="pioneer_baud" default="9600"/>
+  <arg name="lidar_port"   default="/dev/ttyS1"/>
+  <arg name="lidar_baud"   default="38400"/>   <!-- RS232: 9600, 19200 ou 38400 -->
+
+  <!-- LIDAR medido em 04/11/2026: 5 cm a frente do eixo das rodas, 30 cm do chao -->
+  <arg name="laser_x" default="0.05"/>
+  <arg name="laser_y" default="0.0"/>
+  <arg name="laser_z" default="0.30"/>
+  <arg name="laser_inverted" default="false"/>
+
+  <node pkg="rosaria" type="RosAria" name="RosAria" output="screen">
+    <param name="port" value="$(arg pioneer_port)"/>
+    <param name="baud" value="$(arg pioneer_baud)"/>
+    <remap from="/RosAria/pose"    to="/odom"/>
+    <remap from="/RosAria/cmd_vel" to="/cmd_vel"/>
+  </node>
+
+  <node pkg="sicktoolbox_wrapper" type="sicklms" name="sicklms" output="screen">
+    <param name="port" value="$(arg lidar_port)"/>
+    <param name="baud" value="$(arg lidar_baud)"/>
+    <param name="connect_delay" value="30"/>
+    <param name="inverted" value="$(arg laser_inverted)"/>
+    <param name="angle" value="180"/>
+    <param name="resolution" value="1.0"/>   <!-- 1.0 grau ~9 Hz a 38400 baud -->
+    <param name="frame_id" value="laser"/>
+  </node>
+
+  <!-- base_link -> laser (o RosAria ja publica odom -> base_link) -->
+  <node pkg="tf" type="static_transform_publisher" name="base_to_laser"
+        args="$(arg laser_x) $(arg laser_y) $(arg laser_z) 0 0 0 base_link laser 50"/>
+</launch>

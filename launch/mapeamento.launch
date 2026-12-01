@@ -1,0 +1,17 @@
+<launch>
+  <!-- PC EMBARCADO DO PIONEER: bringup + gmapping (so se a arena mudar; o mapa
+       validado da Tarefa 3 ja esta em maps/). Teleop no notebook: teleop.launch
+       Salvar: rosrun map_server map_saver -f $(rospack find celula_integrada)/maps/arena -->
+  <arg name="pioneer_port" default="/dev/ttyS0"/>
+  <arg name="lidar_port"   default="/dev/ttyS1"/>
+
+  <include file="$(find celula_integrada)/launch/robo_bringup.launch">
+    <arg name="pioneer_port" value="$(arg pioneer_port)"/>
+    <arg name="lidar_port"   value="$(arg lidar_port)"/>
+  </include>
+
+  <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping" output="screen">
+    <remap from="scan" to="/scan"/>
+    <rosparam file="$(find celula_integrada)/config/nav/gmapping_params.yaml" command="load"/>
+  </node>
+</launch>

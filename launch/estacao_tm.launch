@@ -1,0 +1,29 @@
+<launch>
+  <!-- NOTEBOOK 2 (Estacao TM, Melodic/Noetic com tmr_ros1). Antes: projeto do
+       TMflow com o no "Listen" em execucao no controlador do braco.
+       modo:=moveit    -> tm_driver + MoveIt! + tm_node (padrao)
+         sim:=true     -> MoveIt com fake controller (sem braco real)
+       modo:=simulado  -> so o tm_node, sem MoveIt nem braco (teste do Maestro) -->
+  <arg name="modo"     default="moveit"/>
+  <arg name="robot_ip" default="192.168.10.2"/>
+  <arg name="sim"      default="false"/>
+  <arg name="simular_gripper" default="$(arg sim)"/>
+  <!-- Ajuste ao modelo do laboratorio: tm5_700, tm5_900, tm12, tm14 ... -->
+  <arg name="modelo"   default="tm5_700"/>
+  <arg name="grupo"    default="tmr_arm"/>
+
+  <group if="$(eval modo == 'moveit')">
+    <include file="$(eval find(modelo + '_moveit_config') + '/launch/' + modelo + '_moveit_planning_execution.launch')">
+      <arg name="sim" value="$(arg sim)"/>
+      <arg name="robot_ip" value="$(arg robot_ip)"/>
+    </include>
+  </group>
+
+  <node pkg="celula_integrada" type="tm_node.py" name="tm_node" output="screen">
+    <param name="poses" value="$(find celula_integrada)/config/poses_tm.yaml"/>
+    <param name="modo"  value="$(arg modo)"/>
+    <param name="grupo" value="$(arg grupo)"/>
+    <param name="simular_gripper" value="$(arg simular_gripper)"/>
+    <param name="tempo_etapa" value="2.0"/>
+  </node>
+</launch>

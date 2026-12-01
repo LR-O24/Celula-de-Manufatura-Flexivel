@@ -1,0 +1,18 @@
+<launch>
+  <!-- PC EMBARCADO DO PIONEER: bringup + navegacao num unico comando. -->
+  <arg name="init_x" default="0.0"/>
+  <arg name="init_y" default="0.0"/>
+  <arg name="init_a" default="0.0"/>
+  <arg name="pioneer_port" default="/dev/ttyS0"/>
+  <arg name="lidar_port"   default="/dev/ttyS1"/>
+
+  <include file="$(find celula_integrada)/launch/robo_bringup.launch">
+    <arg name="pioneer_port" value="$(arg pioneer_port)"/>
+    <arg name="lidar_port"   value="$(arg lidar_port)"/>
+  </include>
+  <include file="$(find celula_integrada)/launch/robo_navegacao.launch">
+    <arg name="init_x" value="$(arg init_x)"/>
+    <arg name="init_y" value="$(arg init_y)"/>
+    <arg name="init_a" value="$(arg init_a)"/>
+  </include>
+</launch>

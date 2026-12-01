@@ -1,57 +1,236 @@
-# celula_integrada — Pioneer 3DX + Omron TM (ROS 1 Noetic)
+# Célula de Manufatura Flexível — Pioneer 3DX + TM coordenados pelo "Maestro"
 
-Célula de manufatura flexível coordenada pelo nó **Maestro**.
+Pacote catkin **`celula_integrada`** (ROS 1). Um nó coordenador de alto nível, o **Maestro**, lê o plano de
+produção, ordena as missões por prioridade e sincroniza um robô móvel (Pioneer 3DX com `move_base`) e um
+manipulador (TM com MoveIt!), com validação geométrica da pose no posto de entrega, handshake concorrente e
+log CSV de rastreabilidade.
 
-## Arquitetura de comunicação
+A navegação reaproveita o trabalho anterior
+([SLAM e navegação por waypoints multi-PC](https://github.com/LR-O24/SLAM-Mapeamento-F-sico-e-Navega-o-por-Waypoints-em-Arquitetura-Distribu-da-Multi-PC-)):
+o mapa validado da arena, o footprint medido, a configuração do LMS291 e do DWA e os waypoints da patrulha, que viraram os pontos C1–C4.
 
-| Nó | Máquina | Interface |
-|---|---|---|
-| `RosAria` | PC do Pioneer | sub `/cmd_vel`, pub `/odom` |
-| laser | PC do Pioneer | pub `/scan` |
-| `amcl`, `map_server`, `move_base` | PC do Pioneer (ou notebook A) | pub `/amcl_pose`; action `move_base` |
-| `maestro` | Notebook A (master) | client `move_base` e `transfer_piece`; sub `/amcl_pose`, `/odom`; pub `/cmd_vel` (correção fina); dynamic_reconfigure no DWA |
-| `tm_driver` + `move_group` | Notebook B | driver do TM e MoveIt! |
-| `tm_node` | Notebook B | **Action Server** `transfer_piece` (`TransferPiece.action`) |
+## Atendimento aos requisitos
 
-Fluxo: `plano_producao.yaml → ordenacao.py → maestro` → (IR_COLETA → CARREGANDO → IR_ENTREGA → VALIDA_POSE → HANDSHAKE → LIBERADO).
-O feedback `PICK_STARTED` do TM é o gatilho que libera o Pioneer enquanto o braço ainda deposita (concorrência).
-Exclusão mútua: o Maestro não envia nova missão ao TM nem (por padrão) entra em C4 enquanto o TM está ocupado.
+| Requisito | Onde |
+|---|---|
+| Ler `plano_producao.yaml` e ordenar por prioridade (1 antes de 2 e 3, independentemente da ordem do arquivo) | [`scripts/ordenacao.py`](scripts/ordenacao.py) (ordenação estável: empates mantêm a ordem do arquivo) |
+| Navegação para a coleta (C1/C2/C3) via `move_base` | `Maestro.navegar()` em [`scripts/maestro.py`](scripts/maestro.py) |
+| Simulação de carga | estado `CARREGANDO` (`~tempo_carga`) |
+| Reconfigurar `max_vel` da peça e navegar até C4 | `Maestro.set_vel()`: `dynamic_reconfigure` do DWA, com o valor lido de volta e registrado no log |
+| Validar a pose em C4 pelo `/amcl_pose` (< 5 cm, < 3°) e aplicar correção fina | `Maestro.validar_e_corrigir()` + [`scripts/celula_util.py`](scripts/celula_util.py) |
+| Comandar o TM por Action ("retire a peça e coloque na esquerda/direita") | action `transfer_piece` ([`action/TransferPiece.action`](action/TransferPiece.action)) |
+| Liberar o Pioneer assim que o TM confirma a pega (concorrência) | feedback `PICK_STARTED`/`PICK_CLEAR` → estado `LIBERADO` |
+| Nó do TM com MoveIt!: pose de retirada → mesa esquerda/direita → Home | [`scripts/tm_node.py`](scripts/tm_node.py) + [`config/poses_tm.yaml`](config/poses_tm.yaml) |
+| Desvio de obstáculos dinâmicos | `obstacle_layer` nos costmaps global e local + replanejamento a 1 Hz ([`config/nav/`](config/nav)) |
+| Log `execucao_celula.csv` com timestamps de cada transição | `LogCSV` em `celula_util.py`; análise em [`scripts/analisar_log.py`](scripts/analisar_log.py) |
+| Mapa `.pgm` + `.yaml` validados | [`maps/arena.pgm`](maps/arena.pgm), [`maps/arena.yaml`](maps/arena.yaml) |
+| Launches distribuídos (Multi-PC) | [`launch/`](launch): `robo_*` (Pioneer), `estacao_maestro` (Notebook 1), `estacao_tm` (Notebook 2) |
+
+## Arquitetura distribuída
+
+| Máquina | ROS | Nós | Launch |
+|---|---|---|---|
+| **PC embarcado do Pioneer** `192.168.1.100` (ROS Master) | Hydro (Ubuntu 12.04, Python 2) | `roscore`, `RosAria`, `sicklms`, `static_transform_publisher`, `map_server`, `amcl`, `move_base` | `robo_completo.launch` |
+| **Notebook 1, Estação Maestro** | Melodic ou Noetic | `maestro`, `rviz` | `estacao_maestro.launch` |
+| **Notebook 2, Estação TM** (cabo de rede até o controlador do TM) | Melodic ou Noetic + `tmr_ros1` | `tm_driver`, `move_group`, `tm_node` | `estacao_tm.launch` |
+
+Por que essa divisão:
+
+- **A navegação fica a bordo do robô.** O laço sensor → costmap → `cmd_vel` não passa pelo Wi-Fi. Na Tarefa 3 vimos que misturar `move_base`/`costmap_2d` de distros diferentes entre PCs causa falhas.
+- **O roscore fica no robô.** Ele é o único PC que precisa estar sempre ligado. Os notebooks podem reiniciar sem derrubar a navegação.
+- **O Maestro fica num notebook separado do TM.** O planejamento do MoveIt, que pesa na CPU, não atrasa o Maestro. Toda a comunicação entre o Maestro e os robôs usa actions, que aguentam latência e permitem cancelar.
+- **Um único relógio para o log.** Todos os timestamps do CSV, inclusive os eventos do TM (que chegam por feedback/result da action), vêm do relógio do Maestro. A linha do tempo fica coerente mesmo com pequenas diferenças de relógio entre os PCs. Mesmo assim, sincronize os relógios por causa do TF (veja a seção "Execução").
+
+```mermaid
+flowchart LR
+  subgraph R["PC do Pioneer (Hydro) — ROS Master"]
+    RA[RosAria] -- /odom, TF odom→base_link --> MB
+    SK[sicklms] -- /scan --> AM[amcl] & MB[move_base]
+    MS[map_server] -- /map --> AM & MB
+    AM -- /amcl_pose, TF map→odom --> MB
+    MB -- /cmd_vel --> RA
+  end
+  subgraph N1["Notebook 1 — Maestro"]
+    MA((maestro))
+    RV[rviz]
+  end
+  subgraph N2["Notebook 2 — Estação TM"]
+    TN[tm_node] -- MoveGroupCommander --> MG[move_group]
+    MG -- trajetória --> TD[tm_driver] -- TCP/IP --> TM[(Braço TM)]
+    TN -- tm_driver/set_io (gripper) --> TD
+  end
+  MA -- "action move_base (goal C1..C4)" --> MB
+  MA -- "dynamic_reconfigure DWAPlannerROS (max_vel)" --> MB
+  MA -- "srv request_nomotion_update" --> AM
+  AM -- /amcl_pose --> MA
+  RA -- /odom --> MA
+  MA -- "/cmd_vel (somente correção fina, move_base ocioso)" --> RA
+  MA -- "action transfer_piece (peça, esquerda/direita)" --> TN
+  TN -- "feedback: PICK_STARTED, PICK_CLEAR, ... / result" --> MA
+```
+
+### Interfaces
+
+| Interface | Tipo | Produtor → Consumidor | Uso |
+|---|---|---|---|
+| `move_base` | action `move_base_msgs/MoveBase` | maestro → move_base | metas C1..C4 |
+| `/move_base/DWAPlannerROS/set_parameters` | dynamic_reconfigure | maestro → move_base | `max_vel_x` + `max_trans_vel` (Hydro) ou `max_vel_trans` (Kinetic+), detectados automaticamente |
+| `/amcl_pose` | `geometry_msgs/PoseWithCovarianceStamped` | amcl → maestro | validação em C4 (mediana de 5 amostras, média circular do yaw) |
+| `request_nomotion_update` | `std_srvs/Empty` | maestro → amcl | força uma atualização do filtro com o robô parado (sem isso o AMCL não publica `/amcl_pose`) |
+| `/odom` | `nav_msgs/Odometry` | RosAria → maestro | malha fechada da correção fina; velocidade observada (máxima e média) em cada trecho |
+| `/cmd_vel` | `geometry_msgs/Twist` | move_base / maestro → RosAria | o Maestro só publica durante a correção fina (move_base sem meta ativa) |
+| `transfer_piece` | action `celula_integrada/TransferPiece` | maestro → tm_node | goal `{peca, destino}`; feedback `etapa`; result `{success, message}` |
+| `tm_driver/set_io` | srv `tm_msgs/SetIO` | tm_node → tm_driver | abrir/fechar a garra |
+
+## Máquina de estados do Maestro
+
+```mermaid
+stateDiagram-v2
+  [*] --> ORDENA: lê YAML, valida, ordena por prioridade
+  ORDENA --> IR_COLETA
+  IR_COLETA --> CARREGANDO: chegada (move_base SUCCEEDED)
+  CARREGANDO --> ESPERA_TM: TM ainda depositando a peça anterior
+  CARREGANDO --> IR_ENTREGA: TM livre (set max_vel da peça)
+  ESPERA_TM --> IR_ENTREGA
+  IR_ENTREGA --> VALIDA_POSE: chegada em C4
+  VALIDA_POSE --> VALIDA_POSE: fora da tolerância → correção fina (gira, anda, gira)
+  VALIDA_POSE --> HANDSHAKE: erro < 5 cm e < 3°
+  HANDSHAKE --> LIBERADO: feedback do TM (gatilho de liberação)
+  LIBERADO --> IR_COLETA: próxima missão (TM continua em paralelo)
+  LIBERADO --> FIM: fila vazia → espera TM → resumo + CSV
+  IR_COLETA --> FALHA: 3 tentativas falharam
+  VALIDA_POSE --> FALHA: 6 correções sem convergir (braço NÃO é acionado)
+  FALHA --> IR_COLETA: próxima missão
+```
+
+**Sequência do TM (feedback `etapa`):** `IR_PRE_PICK → PICK_STARTED → PICK_CLEAR → IR_PLACE → PLACING → HOME`.
+
+**Concorrência e segurança.** `PICK_STARTED` é a confirmação do início da pega: a garra está na peça e
+começando a fechar. Por padrão o Pioneer é liberado em `PICK_CLEAR`, poucos segundos depois, quando a peça já foi erguida
+acima do robô. Sair em `PICK_STARTED` arrastaria a peça presa na garra. Para liberar exatamente no
+`PICK_STARTED`, use `evento_liberacao:=PICK_STARTED`. Em ambos os casos, o transporte até a mesa, a deposição e
+a volta para Home acontecem **com o Pioneer já indo para a próxima coleta**. Exclusão mútua: o Maestro não leva
+uma nova peça a C4 nem envia nova meta ao TM enquanto o braço não terminar a anterior (`ESPERA_TM`).
+
+**Validação de pose.** O `move_base` chega a C4 com tolerância grossa (12 cm / 8,6°, valores estáveis com o
+LMS291 a ~9 Hz). Em seguida o Maestro mede a pose pelo `/amcl_pose` e, se estiver fora de 5 cm / 3°, executa uma
+manobra diferencial em malha fechada pela odometria: gira para o alvo, anda (de ré se o alvo estiver atrás) e gira
+para o yaw final. Depois mede de novo. Cada iteração (erro, covariância, manobra) vai para o CSV.
+
+## Plano de produção
+
+[`config/plano_producao.yaml`](config/plano_producao.yaml) segue o formato do enunciado. Com o plano de exemplo:
+
+```
+Ordem do arquivo: ['P3@C2(p3)', 'P1@C1(p1)', 'P2@C1(p2)', 'P1@C3(p1)']
+Fila do Maestro : ['P1@C1(p1)', 'P1@C3(p1)', 'P2@C1(p2)', 'P3@C2(p3)']
+```
+
+C1–C4 são os waypoints validados da Tarefa 3, com 0,75 a 0,90 m de folga de paredes no `arena.pgm`. **C4 precisa ser
+remedido em campo** com o robô parado onde o TM alcança a peça: `rosrun tf tf_echo map base_link`.
+
+## Log de rastreabilidade (`execucao_celula.csv`)
+
+Colunas: `timestamp_ros, timestamp_iso, missao, peca, origem, estado, evento, detalhe`. O arquivo recebe flush a cada linha,
+é sobrescrito a cada bateria e ganha uma cópia datada em `~/celula_logs/baterias/`. Eventos principais:
+
+| estado | eventos |
+|---|---|
+| `INIT` | `plano_arquivo`, `fila_ordenada` (prova da ordenação) |
+| `MISSAO` | `inicio` (prioridade e índice no arquivo), `fim` / `FALHA` |
+| `IR_COLETA` / `IR_ENTREGA` | `velocidade_max` (solicitada × aplicada), `inicio_navegacao`, `chegada` (com `vel_max_obs` e `vel_media` medidas na odometria), `timeout_navegacao`, `navegacao_falhou` |
+| `CARREGANDO` | `inicio`, `fim` |
+| `ESPERA_TM` | `inicio`, `fim` |
+| `VALIDA_POSE` | `inicio`, `fora_tolerancia`, `correcao_fina`, `ok` / `FALHA` (erro em m e graus, covariância) |
+| `HANDSHAKE` | `inicio`, `pega_iniciada`, `timeout_pega` |
+| `LIBERADO` | `pioneer_livre` |
+| `TM` | `feedback` (cada etapa), `conclusao` / `falha_tm` |
+| `RESUMO` | `tempos_s` por missão: ciclo do Pioneer, navegação, validação, TM total, paralelismo |
+| `BATERIA` | `inicio`, `fim` |
+
+Análise para a apresentação: `python scripts/analisar_log.py ~/celula_logs/execucao_celula.csv --plot` gera a
+tabela de tempos de ciclo e `tempos_ciclo.png`. A coluna `paralelismo` mostra os segundos em que o TM trabalhou com
+o Pioneer já liberado.
 
 ## Instalação
+
+**Notebooks (Melodic ou Noetic):**
 ```bash
-cd ~/celula_ws/src
+cd ~/catkin_ws/src
+git clone https://github.com/LR-O24/Celula-de-Manufatura-Flexivel.git celula_integrada
+# somente no Notebook 2 (TM): driver + MoveIt do TM
 git clone https://github.com/TechmanRobotInc/tmr_ros1.git
-git clone https://github.com/amor-ros-pkg/rosaria.git
-# copie esta pasta (celula_integrada) para cá
 cd .. && rosdep install --from-paths src --ignore-src -y && catkin_make
 ```
 
-## Ordem de execução
-1. Notebook A: `source env/env_notebook_A.sh && roscore`
-2. Pioneer: `source env/env_pioneer.sh && roslaunch celula_integrada pioneer.launch`
-3. (uma vez) mapeamento: `roslaunch celula_integrada mapeamento.launch` e salvar o mapa em `maps/arena`
-4. Pioneer/A: `roslaunch celula_integrada navegacao.launch x0:=.. y0:=.. a0:=..`
-5. Notebook B: TMflow com nó **Listen** rodando, depois `roslaunch celula_integrada tm.launch robot_ip:=<IP>`
-   (teste antes com `sim:=true simular_gripper:=true`)
-6. Notebook A: `roslaunch celula_integrada maestro.launch`
-
-## Calibração obrigatória
-- `config/plano_producao.yaml`: coordenadas reais de C1–C4 (`rostopic echo -n1 /amcl_pose`).
-- `config/poses_tm.yaml`: poses articulares **placeholder** — reensinar todas.
-- `launch/pioneer.launch`: posição do laser; `config/nav/costmap_common_params.yaml`: footprint.
-- `tm.launch`: nome do pacote MoveIt! do seu modelo de TM e nome do grupo (`tmr_arm`).
-- Confirme campos do serviço `tm_msgs/SetIO` na sua versão do `tmr_ros1`.
-
-## Testes
+**Robô (Hydro, sem acesso ao GitHub; mesmo procedimento da Tarefa 3):**
 ```bash
-python3 scripts/ordenacao.py config/plano_producao.yaml   # testa a ordenação sem ROS
-rosrun actionlib axclient.py /transfer_piece              # testa o TM isolado
-python3 scripts/analisar_log.py ~/execucao_celula.csv --plot
+# no notebook
+scp -r ~/catkin_ws/src/celula_integrada root@192.168.1.100:~/catkin_ws/src/
+# no robô
+cd ~/catkin_ws && catkin_make --pkg celula_integrada && source devel/setup.bash
+```
+O pacote foi escrito para compilar no Hydro: `package.xml` no formato 1, sem `catkin_install_python` e scripts compatíveis
+com Python 2.7 e 3. A action `TransferPiece` é gerada nas três máquinas a partir do mesmo `.action`, então o md5 é igual.
+
+## Execução
+
+| # | Máquina | Comando |
+|---|---|---|
+| 0 | Robô (root) | `bash env/sync_clock_robot.sh`; nos notebooks: `sudo ntpdate -u a.st1.ntp.br` |
+| 1 | Robô | `source env/env_robo.sh && roscore` |
+| 2 | Robô | `roslaunch celula_integrada robo_completo.launch init_x:=.. init_y:=.. init_a:=..` |
+| 3 | Notebook 1 | `source env/env_notebook.sh`; no RViz, **2D Pose Estimate** e esperar o AMCL convergir |
+| 4 | Notebook 2 | TMflow com o nó *Listen* ativo; `source env/env_notebook.sh && roslaunch celula_integrada estacao_tm.launch robot_ip:=<IP_TM> modelo:=tm5_700` |
+| 5 | Notebook 1 | `roslaunch celula_integrada estacao_maestro.launch` |
+
+Parada de emergência do Pioneer: `rostopic pub -1 /move_base/cancel actionlib_msgs/GoalID -- {}` e o botão físico.
+
+### Testes por etapas
+
+```bash
+python test/test_offline.py                                    # sem ROS: ordenação, geometria, CSV
+python scripts/ordenacao.py config/plano_producao.yaml         # mostra a fila ordenada
+roslaunch celula_integrada estacao_tm.launch modo:=simulado     # Maestro + Pioneer reais, TM fictício
+roslaunch celula_integrada estacao_tm.launch sim:=true          # MoveIt com fake controller (valida poses)
+rosrun actionlib axclient.py /transfer_piece                   # TM isolado (Melodic: actionlib; Noetic: actionlib_tools)
 ```
 
-## Log (`execucao_celula.csv`)
-Colunas: `timestamp_ros, timestamp_iso, missao, peca, origem, estado, evento, detalhe`.
-Sincronize os relógios dos PCs (chrony) para os timestamps serem coerentes.
+## Calibração obrigatória antes da demonstração
 
-## Segurança
-Valide as trajetórias do TM em simulação, mantenha `vel_scaling` baixo e o botão de emergência acessível.
+- [ ] **C4**: medir com o robô estacionado ao lado do TM e ajustar o `theta` para a peça ficar ao alcance do braço.
+- [ ] **Mapa**: se a mesa do TM ou outros móveis fixos mudaram desde a Tarefa 3, refazer o mapa (`mapeamento.launch` + `teleop.launch`).
+- [ ] **`config/poses_tm.yaml`**: as poses atuais são **placeholders**. Ensinar `home`, `pre_pick`, `pick`, `place_*` (`rostopic echo -n1 /joint_states`) e validar com `sim:=true`.
+- [ ] Modelo do TM (`modelo:=`), grupo MoveIt (`tmr_arm`), IP e pino da garra (`gripper.pin`).
+- [ ] Footprint, caso a bandeja de peças sobre o Pioneer ultrapasse a carenagem.
+
+## Roteiro do vídeo (até 4 min)
+
+1. Terminal do Maestro com `fila_ordenada` ao lado do YAML (ordenação por prioridade).
+2. Trecho com P1 (0,5 m/s) e com P2 (0,3 m/s). Mostrar no log `velocidade_max aplicada=` e `vel_max_obs=` na chegada.
+3. Chegada em C4: linhas `VALIDA_POSE fora_tolerancia → correcao_fina → ok` (erro em cm e graus).
+4. Handshake: o Pioneer sai de C4 enquanto o braço leva a peça à mesa (`LIBERADO` e depois `TM conclusao`).
+5. Uma pessoa entra na frente do Pioneer: costmap local no RViz e desvio.
+6. Fim: `analisar_log.py --plot` com os tempos de ciclo.
+
+## Estrutura
+
+```
+action/TransferPiece.action      interface Maestro ↔ TM
+config/plano_producao.yaml       locais, catálogo de peças e plano
+config/poses_tm.yaml             poses articulares do TM + garra
+config/nav/                      move_base, costmaps, DWA, gmapping (Pioneer + LMS291)
+env/                             variáveis de rede (robô = master) e sincronização de relógio
+launch/robo_*.launch             PC do Pioneer (bringup, navegação, completo)
+launch/estacao_maestro.launch    Notebook 1
+launch/estacao_tm.launch         Notebook 2
+launch/mapeamento.launch, teleop.launch
+maps/arena.{pgm,yaml}            mapa validado (Tarefa 3)
+rviz/nav.rviz
+scripts/maestro.py               nó Maestro
+scripts/tm_node.py               action server do TM (MoveIt!)
+scripts/ordenacao.py             leitura, validação e ordenação do plano
+scripts/celula_util.py           geometria da validação de pose + log CSV + tempos de ciclo
+scripts/analisar_log.py          análise dos tempos de ciclo
+test/test_offline.py             testes sem ROS
+```

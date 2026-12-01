@@ -1,0 +1,13 @@
+# Goal
+string peca
+string destino          # 'esquerda' ou 'direita'
+---
+# Result
+bool success
+string message
+---
+# Feedback
+# Sequencia: IR_PRE_PICK -> PICK_STARTED -> PICK_CLEAR -> IR_PLACE -> PLACING -> HOME
+#  PICK_STARTED: braco na pose de pega, gripper fechando (inicio da pega)
+#  PICK_CLEAR  : peca erguida, braco fora do volume do Pioneer (seguro para ele sair)
+string etapa

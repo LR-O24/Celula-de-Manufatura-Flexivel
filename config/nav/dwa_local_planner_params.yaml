@@ -1,0 +1,44 @@
+DWAPlannerROS:
+  # O Maestro reconfigura max_vel_x e max_trans_vel/max_vel_trans em tempo de
+  # execucao (dynamic_reconfigure) com o max_vel de cada peca. Os valores abaixo
+  # sao apenas o ponto de partida (velocidade de coleta = ~vel_padrao do Maestro).
+  max_vel_x: 0.35
+  min_vel_x: 0.0
+  max_vel_y: 0.0
+  min_vel_y: 0.0
+  # Nomes do Hydro (navigation 1.11, robo):
+  max_trans_vel: 0.35
+  min_trans_vel: 0.05
+  max_rot_vel: 0.8
+  min_rot_vel: 0.25
+  # Nomes de versoes mais novas (ignorados no Hydro, mantidos por compatibilidade):
+  max_vel_trans: 0.35
+  min_vel_trans: 0.05
+  max_vel_theta: 0.8
+  min_vel_theta: 0.25
+  acc_lim_x: 0.4
+  acc_lim_y: 0.0
+  acc_lim_theta: 1.2
+  holonomic_robot: false
+
+  # Tolerancias "grossas" do move_base (validadas na Tarefa 3). O ajuste fino em C4
+  # (< 5 cm / < 3 graus) e feito pelo Maestro com o /amcl_pose; apertar aqui faz o
+  # DWA oscilar com o LMS291 a ~9 Hz.
+  xy_goal_tolerance: 0.12
+  yaw_goal_tolerance: 0.15
+  latch_xy_goal_tolerance: true
+
+  sim_time: 1.7
+  sim_granularity: 0.05
+  vx_samples: 10
+  vth_samples: 30
+  path_distance_bias: 32.0
+  goal_distance_bias: 24.0
+  occdist_scale: 0.02
+  forward_point_distance: 0.325
+  stop_time_buffer: 0.2
+  scaling_speed: 0.25
+  max_scaling_factor: 0.2
+  oscillation_reset_dist: 0.05
+  publish_traj_pc: false
+  publish_cost_grid_pc: false

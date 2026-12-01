@@ -1,0 +1,25 @@
+# Configuracao dos Locais (coordenadas no frame "map" do maps/arena.yaml): [x (m), y (m), theta (rad)]
+# Arena (maps/arena.yaml): x de -3.60 a 3.65, y de -1.72 a 1.65.
+# C1..C4 reaproveitam os waypoints validados na Tarefa 3 (patrulha), que tem >= 0.75 m
+# de folga das paredes. AJUSTE EM CAMPO: coloque o robo sobre a marca e rode
+#   rosrun tf tf_echo map base_link      (use x, y da Translation e o yaw do RPY)
+# C4 precisa ser medido com o robo ESTACIONADO na posicao em que o TM alcanca a peca.
+locais:
+  C1: [2.60, -0.90, 2.30]
+  C2: [1.00,  0.90, 3.14]
+  C3: [-2.20, 0.90, -1.57]
+  C4: [-2.20, -0.25, 0.11]   # Ponto de encontro com o TM
+
+# Definicao das Pecas, Restricoes de Velocidade (m/s) e Prioridade (1 = mais urgente)
+catalogo_pecas:
+  'P1': { max_vel: 0.5, destino_tm: 'esquerda', prioridade: 1 } # Alta prioridade
+  'P2': { max_vel: 0.3, destino_tm: 'direita',  prioridade: 2 }
+  'P3': { max_vel: 0.4, destino_tm: 'esquerda', prioridade: 3 }
+
+# O Plano de Producao (ordenado dinamicamente pelo Maestro com base na prioridade;
+# empates mantem a ordem do arquivo)
+plano:
+  - { peca: 'P3', origem: 'C2' }
+  - { peca: 'P1', origem: 'C1' }
+  - { peca: 'P2', origem: 'C1' }
+  - { peca: 'P1', origem: 'C3' }

@@ -1,0 +1,166 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""No do robo TM: Action Server 'transfer_piece' (celula_integrada/TransferPiece).
+
+Modos (~modo):
+  moveit   : MoveIt! (move_group) move o braco real (sim:=false) ou o fake
+             controller do MoveIt (sim:=true); gripper via tm_msgs/SetIO.
+  simulado : sem MoveIt nem braco; cada etapa so espera ~tempo_etapa segundos.
+             Serve para testar Maestro + Pioneer quando o TM nao esta disponivel.
+
+Sequencia (feedback 'etapa'):
+  IR_PRE_PICK -> PICK_STARTED -> PICK_CLEAR -> IR_PLACE -> PLACING -> HOME
+"""
+import sys
+
+import actionlib
+import rospy
+import yaml
+
+from celula_integrada.msg import (TransferPieceAction, TransferPieceFeedback,
+                                  TransferPieceResult)
+
+
+class Preemptado(Exception):
+    pass
+
+
+class TMNode(object):
+    def __init__(self):
+        with open(rospy.get_param("~poses")) as f:
+            self.cfg = yaml.safe_load(f)
+        self.poses = self.cfg["poses"]
+        self.modo = rospy.get_param("~modo", "moveit")
+        self.simular_gripper = rospy.get_param("~simular_gripper", False) or self.modo == "simulado"
+        self.tempo_etapa = float(rospy.get_param("~tempo_etapa", 2.0))
+
+        self.group = None
+        if self.modo == "moveit":
+            import moveit_commander
+            moveit_commander.roscpp_initialize(sys.argv)
+            nome_grupo = rospy.get_param("~grupo", self.cfg.get("grupo_moveit", "tmr_arm"))
+            self.group = moveit_commander.MoveGroupCommander(nome_grupo)
+            self.group.set_max_velocity_scaling_factor(self.cfg.get("vel_scaling", 0.2))
+            self.group.set_max_acceleration_scaling_factor(self.cfg.get("acc_scaling", 0.2))
+            self.group.set_planning_time(self.cfg.get("planning_time", 5.0))
+            rospy.loginfo("MoveIt! pronto (grupo %s, frame %s, efetuador %s)", nome_grupo,
+                          self.group.get_planning_frame(), self.group.get_end_effector_link())
+        else:
+            rospy.logwarn("tm_node em modo SIMULADO: nenhum movimento real sera executado.")
+
+        self.io = None
+        g = self.cfg["gripper"]
+        if not self.simular_gripper:
+            from tm_msgs.srv import SetIO, SetIORequest
+            self.SetIORequest = SetIORequest
+            rospy.loginfo("Aguardando servico %s...", g["servico"])
+            rospy.wait_for_service(g["servico"], timeout=30)
+            self.io = rospy.ServiceProxy(g["servico"], SetIO)
+        else:
+            rospy.logwarn("Gripper SIMULADO (apenas log).")
+
+        self.server = actionlib.SimpleActionServer(
+            "transfer_piece", TransferPieceAction, self.execute, auto_start=False)
+        self.server.start()
+        if self.group is not None and rospy.get_param("~ir_home_ao_iniciar", True):
+            self.ir_para("home")
+        rospy.loginfo("tm_node pronto (action: transfer_piece, modo: %s).", self.modo)
+
+    # ----------------------------------------------------------- primitivas
+    def ir_para(self, nome):
+        if self.group is None:
+            rospy.loginfo("[simulado] movendo para %s", nome)
+            rospy.sleep(self.tempo_etapa)
+            return True
+        self.group.set_joint_value_target(self.poses[nome])
+        ok = self.group.go(wait=True)
+        self.group.stop()
+        self.group.clear_pose_targets()
+        if not ok:
+            rospy.logerr("MoveIt! falhou ao planejar/executar ate '%s'", nome)
+        return ok
+
+    def _set_io(self, estado):
+        g = self.cfg["gripper"]
+        if self.io is None:
+            rospy.loginfo("[gripper simulado] estado=%s", estado)
+        else:
+            req = self.SetIORequest()
+            req.module = self.SetIORequest.MODULE_ENDEFFECTOR
+            req.type = self.SetIORequest.TYPE_DIGITAL_OUT
+            req.pin = int(g["pin"])
+            req.state = float(estado)
+            resp = self.io(req)
+            if hasattr(resp, "ok") and not resp.ok:
+                raise RuntimeError("SetIO recusado pelo tm_driver")
+        rospy.sleep(g.get("tempo_acionamento", 0.8))
+
+    def fechar_gripper(self):
+        self._set_io(self.cfg["gripper"]["fechar_estado"])
+
+    def abrir_gripper(self):
+        self._set_io(self.cfg["gripper"]["abrir_estado"])
+
+    # --------------------------------------------------------------- action
+    def execute(self, goal):
+        fb = TransferPieceFeedback()
+        res = TransferPieceResult()
+        chave_place = "place_" + goal.destino
+        rospy.loginfo("Pedido: retirar %s do Pioneer e depositar na %s", goal.peca, goal.destino)
+
+        def etapa(nome):
+            if self.server.is_preempt_requested():
+                raise Preemptado()
+            fb.etapa = nome
+            self.server.publish_feedback(fb)
+            rospy.loginfo("etapa: %s", nome)
+
+        def mover(nome):
+            if not self.ir_para(nome):
+                raise RuntimeError("falha ao ir para %s" % nome)
+
+        if chave_place not in self.poses:
+            res.success, res.message = False, "destino invalido: %s" % goal.destino
+            self.server.set_aborted(res)
+            return
+
+        try:
+            # Retirada (sobre o Pioneer). O Pioneer esta parado em C4.
+            etapa("IR_PRE_PICK")
+            self.abrir_gripper()
+            mover("pre_pick")
+            mover("pick")
+            etapa("PICK_STARTED")      # inicio da pega confirmado ao Maestro
+            self.fechar_gripper()
+            mover("pre_pick")          # ergue a peca acima do Pioneer
+            etapa("PICK_CLEAR")        # braco livre do Pioneer: pode partir
+            # Transferencia para a mesa de deposito (em paralelo com o Pioneer)
+            etapa("IR_PLACE")
+            mover("pre_" + chave_place if ("pre_" + chave_place) in self.poses else chave_place)
+            mover(chave_place)
+            etapa("PLACING")
+            self.abrir_gripper()
+            if ("pre_" + chave_place) in self.poses:
+                mover("pre_" + chave_place)
+            etapa("HOME")
+            mover("home")
+        except Preemptado:
+            rospy.logwarn("Missao do TM preemptada; voltando para home.")
+            self.ir_para("home")
+            res.success, res.message = False, "preemptado"
+            self.server.set_preempted(res)
+            return
+        except Exception as e:
+            rospy.logerr("TM abortado: %s", e)
+            res.success, res.message = False, str(e)
+            self.server.set_aborted(res)
+            return
+
+        res.success, res.message = True, "peca %s depositada (%s)" % (goal.peca, goal.destino)
+        self.server.set_succeeded(res)
+
+
+if __name__ == "__main__":
+    rospy.init_node("tm_node")
+    TMNode()
+    rospy.spin()

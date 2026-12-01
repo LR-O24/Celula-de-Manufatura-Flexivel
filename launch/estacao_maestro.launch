@@ -1,0 +1,32 @@
+<launch>
+  <!-- NOTEBOOK 1 (Estacao Maestro, Melodic/Noetic): no Maestro + RViz.
+       Pre-requisitos: robo_completo.launch rodando no Pioneer, AMCL convergido,
+       estacao_tm.launch rodando no Notebook 2 (o Maestro espera os dois action servers). -->
+  <arg name="plano" default="$(find celula_integrada)/config/plano_producao.yaml"/>
+  <arg name="log"   default="$(env HOME)/celula_logs/execucao_celula.csv"/>
+  <arg name="rviz"  default="true"/>
+  <!-- Gatilho para liberar o Pioneer: PICK_CLEAR (peca ja erguida, seguro) ou
+       PICK_STARTED (assim que o TM confirma o inicio da pega). -->
+  <arg name="evento_liberacao" default="PICK_CLEAR"/>
+
+  <node pkg="celula_integrada" type="maestro.py" name="maestro" output="screen" required="true">
+    <param name="plano" value="$(arg plano)"/>
+    <param name="log"   value="$(arg log)"/>
+    <param name="vel_padrao" value="0.35"/>            <!-- trecho de coleta -->
+    <param name="vel_limite_seguranca" value="0.6"/>
+    <param name="tempo_carga" value="3.0"/>
+    <param name="nav_timeout" value="120.0"/>
+    <param name="tol_pos" value="0.05"/>                <!-- m   (requisito: < 5 cm) -->
+    <param name="tol_ang_deg" value="3.0"/>             <!-- deg (requisito: < 3 graus) -->
+    <param name="max_iter_correcao" value="6"/>
+    <param name="n_amostras_amcl" value="5"/>
+    <param name="esperar_tm_antes_c4" value="true"/>
+    <param name="pick_timeout" value="90.0"/>
+    <param name="evento_liberacao" value="$(arg evento_liberacao)"/>
+    <param name="local_final" value=""/>               <!-- ex.: C1 para estacionar ao fim -->
+    <param name="dwa_ns" value="/move_base/DWAPlannerROS"/>
+  </node>
+
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz"
+        args="-d $(find celula_integrada)/rviz/nav.rviz"/>
+</launch>

@@ -1,0 +1,23 @@
+# Poses articulares do TM (radianos), ordem joint_1..joint_6.
+# ATENCAO: valores PLACEHOLDER. Reensine cada pose (TMflow ou RViz/MoveIt) e
+# atualize aqui. Para ler a pose atual:  rostopic echo -n1 /joint_states
+# Valide primeiro com o fake controller do MoveIt (estacao_tm.launch sim:=true).
+grupo_moveit: "tmr_arm"
+vel_scaling: 0.2
+acc_scaling: 0.2
+planning_time: 5.0
+poses:
+  home:               [0.0, -0.3, 1.2, -0.9, 1.57, 0.0]
+  pre_pick:           [0.5, -0.2, 1.0, -0.8, 1.57, 0.0]   # ~15 cm acima da peca no Pioneer
+  pick:               [0.5,  0.1, 1.0, -1.1, 1.57, 0.0]   # garra na peca
+  pre_place_esquerda: [1.2, -0.2, 1.0, -0.8, 1.57, 0.0]   # opcional (aproximacao)
+  place_esquerda:     [1.2,  0.0, 1.0, -1.0, 1.57, 0.0]
+  pre_place_direita:  [-1.2, -0.2, 1.0, -0.8, 1.57, 0.0]  # opcional (aproximacao)
+  place_direita:      [-1.2, 0.0, 1.0, -1.0, 1.57, 0.0]
+gripper:
+  # Servico SetIO do tm_driver (tm_msgs/SetIO): MODULE_ENDEFFECTOR, TYPE_DIGITAL_OUT
+  servico: "tm_driver/set_io"
+  pin: 0
+  fechar_estado: 1.0
+  abrir_estado: 0.0
+  tempo_acionamento: 0.8

@@ -1,0 +1,7 @@
+<launch>
+  <!-- Notebook (seguranca / mapeamento / reposicionar o robo). Velocidades baixas. -->
+  <node pkg="teleop_twist_keyboard" type="teleop_twist_keyboard.py" name="teleop" output="screen">
+    <param name="speed" value="0.2"/>
+    <param name="turn"  value="0.4"/>
+  </node>
+</launch>
