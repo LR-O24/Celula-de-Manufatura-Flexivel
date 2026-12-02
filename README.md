@@ -7,7 +7,8 @@ log CSV de rastreabilidade.
 
 A navegação reaproveita o trabalho anterior
 ([SLAM e navegação por waypoints multi-PC](https://github.com/LR-O24/SLAM-Mapeamento-F-sico-e-Navega-o-por-Waypoints-em-Arquitetura-Distribu-da-Multi-PC-)):
-o mapa validado da arena, o footprint medido, a configuração do LMS291 e do DWA e os waypoints da patrulha, que viraram os pontos C1–C4.
+o footprint medido, a configuração do LMS291, do gmapping e do DWA, a rede multi-PC e o navegador de waypoints. A arena
+mudou, então o mapa em `maps/` foi refeito com o mesmo procedimento.
 
 ## Atendimento aos requisitos
 
@@ -126,8 +127,11 @@ Ordem do arquivo: ['P3@C2(p3)', 'P1@C1(p1)', 'P2@C1(p2)', 'P1@C3(p1)']
 Fila do Maestro : ['P1@C1(p1)', 'P1@C3(p1)', 'P2@C1(p2)', 'P3@C2(p3)']
 ```
 
-C1–C4 são os waypoints validados da Tarefa 3, com 0,75 a 0,90 m de folga de paredes no `arena.pgm`. **C4 precisa ser
-remedido em campo** com o robô parado onde o TM alcança a peça: `rosrun tf tf_echo map base_link`.
+A arena nova (mapa de 02/12/2026) tem um corredor à esquerda com ~1,0 m de largura e uma sala à direita
+(x 1,9..4,5 m, y −0,7..2,5 m). A salinha inferior esquerda é estreita demais para o Pioneer girar (folga ≤ 0,32 m).
+C1–C4 são **provisórios**, escolhidos no mapa com ≥ 0,5 m de folga das paredes. O `test/test_offline.py` confere
+se cada ponto está em área livre do `arena.pgm` com folga ≥ 0,45 m. **Meça os quatro em campo**, principalmente o C4
+com o robô parado onde o TM alcança a peça: `rosrun tf tf_echo map base_link`.
 
 ## Log de rastreabilidade (`execucao_celula.csv`)
 
@@ -199,7 +203,7 @@ rosrun actionlib axclient.py /transfer_piece                   # TM isolado (Mel
 ## Calibração obrigatória antes da demonstração
 
 - [ ] **C4**: medir com o robô estacionado ao lado do TM e ajustar o `theta` para a peça ficar ao alcance do braço.
-- [ ] **Mapa**: se a mesa do TM ou outros móveis fixos mudaram desde a Tarefa 3, refazer o mapa (`mapeamento.launch` + `teleop.launch`).
+- [ ] **Mapa**: se a mesa do TM ou outros móveis fixos mudarem de lugar, refazer o mapa (`mapeamento.launch` + `teleop.launch`).
 - [ ] **`config/poses_tm.yaml`**: as poses atuais são **placeholders**. Ensinar `home`, `pre_pick`, `pick`, `place_*` (`rostopic echo -n1 /joint_states`) e validar com `sim:=true`.
 - [ ] Modelo do TM (`modelo:=`), grupo MoveIt (`tmr_arm`), IP e pino da garra (`gripper.pin`).
 - [ ] Footprint, caso a bandeja de peças sobre o Pioneer ultrapasse a carenagem.
@@ -210,7 +214,8 @@ rosrun actionlib axclient.py /transfer_piece                   # TM isolado (Mel
 2. Trecho com P1 (0,5 m/s) e com P2 (0,3 m/s). Mostrar no log `velocidade_max aplicada=` e `vel_max_obs=` na chegada.
 3. Chegada em C4: linhas `VALIDA_POSE fora_tolerancia → correcao_fina → ok` (erro em cm e graus).
 4. Handshake: o Pioneer sai de C4 enquanto o braço leva a peça à mesa (`LIBERADO` e depois `TM conclusao`).
-5. Uma pessoa entra na frente do Pioneer: costmap local no RViz e desvio.
+5. Uma pessoa entra na frente do Pioneer: costmap local no RViz e desvio. Faça isso **na sala direita**; no corredor de
+   ~1 m não sobra espaço para contornar, e o robô só para e espera.
 6. Fim: `analisar_log.py --plot` com os tempos de ciclo.
 
 ## Estrutura
@@ -225,7 +230,7 @@ launch/robo_*.launch             PC do Pioneer (bringup, navegação, completo)
 launch/estacao_maestro.launch    Notebook 1
 launch/estacao_tm.launch         Notebook 2
 launch/mapeamento.launch, teleop.launch
-maps/arena.{pgm,yaml}            mapa validado (Tarefa 3)
+maps/arena.{pgm,yaml}            mapa da arena (gmapping, 02/12/2026)
 rviz/nav.rviz
 scripts/maestro.py               nó Maestro
 scripts/tm_node.py               action server do TM (MoveIt!)

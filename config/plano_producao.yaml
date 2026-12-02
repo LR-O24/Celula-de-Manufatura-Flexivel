@@ -1,14 +1,17 @@
 # Configuracao dos Locais (coordenadas no frame "map" do maps/arena.yaml): [x (m), y (m), theta (rad)]
-# Arena (maps/arena.yaml): x de -3.60 a 3.65, y de -1.72 a 1.65.
-# C1..C4 reaproveitam os waypoints validados na Tarefa 3 (patrulha), que tem >= 0.75 m
-# de folga das paredes. AJUSTE EM CAMPO: coloque o robo sobre a marca e rode
+# Arena nova (maps/arena.pgm de 02/12/2026), area livre: x de -2.2 a 4.6, y de -1.3 a 2.6.
+#  - corredor esquerdo (y ~ 0): ~1.0 m de largura, folga maxima 0.50 m
+#  - sala direita (x 1.9..4.5, y -0.7..2.5): folga ate 1.45 m
+#  - salinha inferior esquerda: folga <= 0.32 m, o robo (raio 0.34 m) NAO gira la
+# Pontos PROVISORIOS escolhidos no mapa com >= 0.5 m de folga (ver test_offline.py).
+# AJUSTE EM CAMPO: coloque o robo sobre a marca e rode
 #   rosrun tf tf_echo map base_link      (use x, y da Translation e o yaw do RPY)
 # C4 precisa ser medido com o robo ESTACIONADO na posicao em que o TM alcanca a peca.
 locais:
-  C1: [2.60, -0.90, 2.30]
-  C2: [1.00,  0.90, 3.14]
-  C3: [-2.20, 0.90, -1.57]
-  C4: [-2.20, -0.25, 0.11]   # Ponto de encontro com o TM
+  C1: [-1.50, 0.00, 0.00]    # fundo do corredor esquerdo, virado para a saida
+  C2: [3.00,  2.00, -1.57]   # sala direita, parte de cima
+  C3: [3.50, -0.10, 3.14]    # sala direita, canto inferior
+  C4: [2.50,  0.80, 0.00]    # Ponto de encontro com o TM (PROVISORIO: depende de onde o TM esta)
 
 # Definicao das Pecas, Restricoes de Velocidade (m/s) e Prioridade (1 = mais urgente)
 catalogo_pecas:
