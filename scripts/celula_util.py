@@ -130,6 +130,62 @@ class LogCSV(object):
                 self.f.close()
 
 
+# ------------------------------------------------------------------- mapa
+class Mapa(object):
+    """Mapa de ocupacao do map_server (arena.yaml + .pgm P5), sem ROS.
+
+    Usado para conferir se C1..C4 estao em area livre e com folga das paredes."""
+
+    def __init__(self, caminho_yaml):
+        import yaml
+        with open(caminho_yaml) as f:
+            meta = yaml.safe_load(f)
+        img = meta["image"]
+        if not os.path.isabs(img):
+            img = os.path.join(os.path.dirname(os.path.abspath(caminho_yaml)), img)
+        with open(img, "rb") as f:
+            d = f.read()
+        tok, i = [], 0
+        while len(tok) < 4:                      # cabecalho P5 (pode ter comentarios)
+            while d[i:i + 1].isspace():
+                i += 1
+            if d[i:i + 1] == b"#":
+                i = d.index(b"\n", i) + 1
+                continue
+            j = i
+            while not d[j:j + 1].isspace():
+                j += 1
+            tok.append(d[i:j])
+            i = j
+        self.w, self.h = int(tok[1]), int(tok[2])
+        px = bytearray(d[i + 1:])
+        if tok[0] != b"P5" or len(px) != self.w * self.h:
+            raise ValueError("%s nao e um PGM P5 valido" % img)
+        self.res = float(meta["resolution"])
+        self.ox, self.oy = float(meta["origin"][0]), float(meta["origin"][1])
+        negate = bool(meta.get("negate", 0))
+        self.livres, self.ocupadas = set(), []
+        for r in range(self.h):
+            for c in range(self.w):
+                v = px[r * self.w + c]
+                p = v / 255.0 if negate else (255 - v) / 255.0
+                if p > meta["occupied_thresh"]:
+                    self.ocupadas.append((c, r))
+                elif p < meta["free_thresh"]:
+                    self.livres.add((c, r))
+
+    def celula(self, x, y):
+        return int((x - self.ox) / self.res), self.h - 1 - int((y - self.oy) / self.res)
+
+    def livre(self, x, y):
+        return self.celula(x, y) in self.livres
+
+    def folga(self, x, y):
+        """Distancia (m) do ponto ate a celula ocupada mais proxima."""
+        c, r = self.celula(x, y)
+        return min(math.hypot(c - oc, r - orr) for oc, orr in self.ocupadas) * self.res
+
+
 # ------------------------------------------------------------- tempos de ciclo
 def tempos_por_missao(linhas):
     """Calcula tempos de ciclo a partir das linhas do CSV (listas ou dicts).

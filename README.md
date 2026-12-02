@@ -129,9 +129,29 @@ Fila do Maestro : ['P1@C1(p1)', 'P1@C3(p1)', 'P2@C1(p2)', 'P3@C2(p3)']
 
 A arena nova (mapa de 02/12/2026) tem um corredor à esquerda com ~1,0 m de largura e uma sala à direita
 (x 1,9..4,5 m, y −0,7..2,5 m). A salinha inferior esquerda é estreita demais para o Pioneer girar (folga ≤ 0,32 m).
-C1–C4 são **provisórios**, escolhidos no mapa com ≥ 0,5 m de folga das paredes. O `test/test_offline.py` confere
-se cada ponto está em área livre do `arena.pgm` com folga ≥ 0,45 m. **Meça os quatro em campo**, principalmente o C4
-com o robô parado onde o TM alcança a peça: `rosrun tf tf_echo map base_link`.
+Pontos atuais (marcados pelo grupo no mapa):
+
+| Local | x (m) | y (m) | θ | Função | Folga até a parede |
+|---|---|---|---|---|---|
+| C1 | 4,00 | 0,00 | 180° | coleta (sala direita, embaixo) | 0,60 m |
+| C2 | 4,00 | 2,00 | 180° | coleta (sala direita, em cima) | 0,60 m |
+| C3 | −1,70 | 0,00 | 0° | coleta (fundo do corredor) | 0,50 m |
+| C4 | 0,00 | 0,00 | 0° | pick and place com o TM = origem do mapa; o robô também parte daqui | 0,50 m |
+
+O C3 foi marcado em (−2,0; 0), mas lá sobram só 0,30 m até a parede do fundo, e a traseira do Pioneer fica a 0,28 m
+do centro. Por isso ele foi recuado para −1,70.
+
+### Como alterar os pontos
+
+1. Edite só a linha do ponto em [`config/plano_producao.yaml`](config/plano_producao.yaml) (`[x, y, theta]`, theta em
+   radianos: 0 = +x, 1,57 = +y, 3,14 = −x, −1,57 = −y).
+2. Confira contra o mapa: `python scripts/verificar_locais.py`. Ele mostra a folga de cada ponto e acusa ponto
+   fora da área livre ou com menos de 0,45 m de folga (o mesmo critério do `test/test_offline.py`).
+3. Não precisa recompilar: o Maestro lê o YAML ao iniciar. Para testar outro plano sem mexer no padrão, use
+   `roslaunch celula_integrada estacao_maestro.launch plano:=/caminho/outro_plano.yaml`.
+
+Para medir um ponto em campo, estacione o robô sobre a marca e rode `rosrun tf tf_echo map base_link`: x e y vêm da
+*Translation* e o theta do 3º valor do *RPY (radian)*. O C4 deve ser ajustado com o robô parado onde o TM alcança a peça.
 
 ## Log de rastreabilidade (`execucao_celula.csv`)
 

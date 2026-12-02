@@ -23,44 +23,6 @@ MAPA_YAML = os.path.join(AQUI, "..", "maps", "arena.yaml")
 FOLGA_MIN = 0.45   # m
 
 
-def ler_mapa():
-    """Le maps/arena.{yaml,pgm} (P5 do map_saver). Retorna (livres, ocupadas, conv)."""
-    import yaml
-    with open(MAPA_YAML) as f:
-        meta = yaml.safe_load(f)
-    with open(os.path.join(os.path.dirname(MAPA_YAML), meta["image"]), "rb") as f:
-        d = f.read()
-    tok, i = [], 0
-    while len(tok) < 4:
-        while d[i:i + 1].isspace():
-            i += 1
-        if d[i:i + 1] == b"#":
-            i = d.index(b"\n", i) + 1
-            continue
-        j = i
-        while not d[j:j + 1].isspace():
-            j += 1
-        tok.append(d[i:j])
-        i = j
-    w, h = int(tok[1]), int(tok[2])
-    px = bytearray(d[i + 1:])
-    assert tok[0] == b"P5" and len(px) == w * h, "PGM invalido"
-    res, ox, oy = float(meta["resolution"]), meta["origin"][0], meta["origin"][1]
-    livres, ocupadas = set(), []
-    for r in range(h):
-        for c in range(w):
-            p = (255 - px[r * w + c]) / 255.0 if not meta.get("negate", 0) else px[r * w + c] / 255.0
-            if p > meta["occupied_thresh"]:
-                ocupadas.append((c, r))
-            elif p < meta["free_thresh"]:
-                livres.add((c, r))
-
-    def conv(x, y):
-        return int((x - ox) / res), h - 1 - int((y - oy) / res)
-    conv.res = res
-    return livres, ocupadas, conv
-
-
 class TestOrdenacao(unittest.TestCase):
     def test_plano_do_enunciado(self):
         cfg = ordenacao.carregar(PLANO)
@@ -92,11 +54,10 @@ class TestOrdenacao(unittest.TestCase):
     def test_locais_livres_no_mapa(self):
         """Cada C1..C4 cai em celula livre do maps/arena.pgm e com folga para o
         Pioneer girar no lugar (raio circunscrito 0.34 m + margem)."""
-        livres, ocupadas, conv = ler_mapa()
+        mapa = cu.Mapa(MAPA_YAML)
         for nome, (x, y, _) in ordenacao.carregar(PLANO)["locais"].items():
-            c, r = conv(x, y)
-            self.assertTrue((c, r) in livres,"%s (%.2f, %.2f) fora da area livre do mapa" % (nome, x, y))
-            folga = min(math.hypot(c - oc, r - orr) for oc, orr in ocupadas) * conv.res
+            self.assertTrue(mapa.livre(x, y), "%s (%.2f, %.2f) fora da area livre do mapa" % (nome, x, y))
+            folga = mapa.folga(x, y)
             self.assertGreaterEqual(folga, FOLGA_MIN, "%s: folga de %.2f m < %.2f m" % (nome, folga, FOLGA_MIN))
 
 

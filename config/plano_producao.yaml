@@ -1,17 +1,26 @@
 # Configuracao dos Locais (coordenadas no frame "map" do maps/arena.yaml): [x (m), y (m), theta (rad)]
-# Arena nova (maps/arena.pgm de 02/12/2026), area livre: x de -2.2 a 4.6, y de -1.3 a 2.6.
-#  - corredor esquerdo (y ~ 0): ~1.0 m de largura, folga maxima 0.50 m
-#  - sala direita (x 1.9..4.5, y -0.7..2.5): folga ate 1.45 m
-#  - salinha inferior esquerda: folga <= 0.32 m, o robo (raio 0.34 m) NAO gira la
-# Pontos PROVISORIOS escolhidos no mapa com >= 0.5 m de folga (ver test_offline.py).
-# AJUSTE EM CAMPO: coloque o robo sobre a marca e rode
-#   rosrun tf tf_echo map base_link      (use x, y da Translation e o yaw do RPY)
-# C4 precisa ser medido com o robo ESTACIONADO na posicao em que o TM alcanca a peca.
+#
+# >>> PARA ALTERAR UM PONTO: edite so a linha dele abaixo e confira com
+#       python scripts/verificar_locais.py
+#     (mostra a folga de cada ponto ate a parede no maps/arena.pgm).
+#     Nao precisa recompilar: o Maestro le este arquivo ao iniciar.
+#     Para outro arquivo de plano: roslaunch ... estacao_maestro.launch plano:=/caminho/plano.yaml
+#
+# theta: 0 = virado para +x (direita no mapa), 1.57 = +y (cima), 3.14 = -x, -1.57 = -y.
+# Medir em campo: robo parado na marca ->  rosrun tf tf_echo map base_link
+#   (x, y da Translation; theta = 3o valor do RPY em radianos)
+#
+# Arena (maps/arena.pgm de 02/12/2026): corredor esquerdo de ~1 m (folga max. 0.50 m no
+# centro, y = 0), sala direita x 1.9..4.5 / y -0.7..2.5. A salinha inferior esquerda e
+# estreita demais para o robo girar. O Pioneer precisa de >= 0.45 m de folga para girar.
 locais:
-  C1: [-1.50, 0.00, 0.00]    # fundo do corredor esquerdo, virado para a saida
-  C2: [3.00,  2.00, -1.57]   # sala direita, parte de cima
-  C3: [3.50, -0.10, 3.14]    # sala direita, canto inferior
-  C4: [2.50,  0.80, 0.00]    # Ponto de encontro com o TM (PROVISORIO: depende de onde o TM esta)
+  C1: [4.00, 0.00, 3.14]     # coleta: sala direita, embaixo (folga 0.60 m), virado para o corredor
+  C2: [4.00, 2.00, 3.14]     # coleta: sala direita, em cima (folga 0.60 m)
+  C3: [-1.70, 0.00, 0.00]    # coleta: fundo do corredor (folga 0.50 m). Marcado em [-2.0, 0.0],
+                             #   mas la a folga e 0.30 m e a traseira (0.28 m) bate na parede ao girar
+  C4: [0.00, 0.00, 0.00]     # pick and place com o TM = origem do mapa (folga 0.50 m).
+                             #   O robo tambem PARTE daqui (init_x/y/a = 0 no robo_completo.launch).
+                             #   Ajuste o theta para o lado em que o braco alcanca a peca.
 
 # Definicao das Pecas, Restricoes de Velocidade (m/s) e Prioridade (1 = mais urgente)
 catalogo_pecas:
