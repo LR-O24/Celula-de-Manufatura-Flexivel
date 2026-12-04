@@ -11,6 +11,7 @@ Modos (~modo):
 Sequencia (feedback 'etapa'):
   IR_PRE_PICK -> PICK_STARTED -> PICK_CLEAR -> IR_PLACE -> PLACING -> HOME
 """
+import os
 import sys
 
 import actionlib
@@ -29,7 +30,17 @@ class TMNode(object):
     def __init__(self):
         with open(rospy.get_param("~poses")) as f:
             self.cfg = yaml.safe_load(f)
-        self.poses = self.cfg["poses"]
+        self.poses = dict(self.cfg.get("poses") or {})     # placeholders (so para simulacao)
+        self.gravadas = set()
+        caminho_grav = rospy.get_param("~poses_gravadas", "")
+        if caminho_grav and os.path.exists(caminho_grav):
+            with open(caminho_grav) as f:
+                grav = (yaml.safe_load(f) or {}).get("poses") or {}
+            self.poses.update(grav)                          # {junta: rad} ensinadas no braco
+            self.gravadas = set(grav)
+        # No braco real, so move para poses ENSINADAS (gravar_pose.py), nunca placeholders.
+        self.exigir_gravadas = bool(rospy.get_param("~exigir_poses_gravadas", True))
+        rospy.loginfo("Poses gravadas: %s", sorted(self.gravadas) or "nenhuma")
         self.modo = rospy.get_param("~modo", "moveit")
         self.simular_gripper = rospy.get_param("~simular_gripper", False) or self.modo == "simulado"
         self.tempo_etapa = float(rospy.get_param("~tempo_etapa", 2.0))
@@ -62,17 +73,29 @@ class TMNode(object):
         self.server = actionlib.SimpleActionServer(
             "transfer_piece", TransferPieceAction, self.execute, auto_start=False)
         self.server.start()
-        if self.group is not None and rospy.get_param("~ir_home_ao_iniciar", True):
+        if self.group is not None and rospy.get_param("~ir_home_ao_iniciar", False):
             self.ir_para("home")
         rospy.loginfo("tm_node pronto (action: transfer_piece, modo: %s).", self.modo)
 
     # ----------------------------------------------------------- primitivas
+    def tem_pose(self, nome):
+        """Pose disponivel? No braco real, so as ensinadas contam."""
+        if self.group is not None and self.exigir_gravadas:
+            return nome in self.gravadas
+        return nome in self.poses
+
     def ir_para(self, nome):
         if self.group is None:
             rospy.loginfo("[simulado] movendo para %s", nome)
             rospy.sleep(self.tempo_etapa)
             return True
-        self.group.set_joint_value_target(self.poses[nome])
+        if self.exigir_gravadas and nome not in self.gravadas:
+            rospy.logerr("Pose '%s' nao foi ensinada (rosrun celula_integrada gravar_pose.py %s); "
+                         "movimento recusado.", nome, nome)
+            return False
+        alvo = self.poses[nome]
+        # dict {junta: rad} (gravar_pose.py) ou lista na ordem do grupo (placeholders)
+        self.group.set_joint_value_target(dict(alvo) if isinstance(alvo, dict) else list(alvo))
         ok = self.group.go(wait=True)
         self.group.stop()
         self.group.clear_pose_targets()
@@ -119,7 +142,7 @@ class TMNode(object):
             if not self.ir_para(nome):
                 raise RuntimeError("falha ao ir para %s" % nome)
 
-        if chave_place not in self.poses:
+        if not self.tem_pose(chave_place):
             res.success, res.message = False, "destino invalido: %s" % goal.destino
             self.server.set_aborted(res)
             return
@@ -136,11 +159,11 @@ class TMNode(object):
             etapa("PICK_CLEAR")        # braco livre do Pioneer: pode partir
             # Transferencia para a mesa de deposito (em paralelo com o Pioneer)
             etapa("IR_PLACE")
-            mover("pre_" + chave_place if ("pre_" + chave_place) in self.poses else chave_place)
+            mover("pre_" + chave_place if self.tem_pose("pre_" + chave_place) else chave_place)
             mover(chave_place)
             etapa("PLACING")
             self.abrir_gripper()
-            if ("pre_" + chave_place) in self.poses:
+            if self.tem_pose("pre_" + chave_place):
                 mover("pre_" + chave_place)
             etapa("HOME")
             mover("home")

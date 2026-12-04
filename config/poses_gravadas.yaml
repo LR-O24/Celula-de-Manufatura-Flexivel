@@ -1,0 +1,3 @@
+# Gerado por scripts/gravar_pose.py: angulos em RADIANOS, por nome de junta.
+# Para gravar/regravar uma pose: rosrun celula_integrada gravar_pose.py <nome>
+poses: {}

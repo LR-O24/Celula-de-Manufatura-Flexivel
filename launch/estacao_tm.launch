@@ -1,29 +1,47 @@
 <launch>
-  <!-- NOTEBOOK 2 (Estacao TM, Melodic/Noetic com tmr_ros1). Antes: projeto do
-       TMflow com o no "Listen" em execucao no controlador do braco.
+  <!-- NOTEBOOK 2 (Estacao TM, Melodic com tmr_ros1 branch "melodic").
+       Antes: projeto "Listen_task" (Start -> Listen) RODANDO no TMflow e
+       Ethernet Slave habilitado (README do tmr_ros1).
        modo:=moveit    -> tm_driver + MoveIt! + tm_node (padrao)
-         sim:=true     -> MoveIt com fake controller (sem braco real)
+         sim:=true     -> MoveIt com o simulador do ROS-Industrial (sem braco real)
+         tm_node:=false-> so driver + MoveIt (ler /joint_states, ensinar poses; nada se move)
        modo:=simulado  -> so o tm_node, sem MoveIt nem braco (teste do Maestro) -->
   <arg name="modo"     default="moveit"/>
-  <arg name="robot_ip" default="192.168.10.2"/>
+  <!-- TM5X-900 do laboratorio, ligado ao roteador da rede do Pioneer (IP fixo no TMflow) -->
+  <arg name="robot_ip" default="192.168.1.50"/>
   <arg name="sim"      default="false"/>
-  <arg name="simular_gripper" default="$(arg sim)"/>
-  <!-- Ajuste ao modelo do laboratorio: tm5_700, tm5_900, tm12, tm14 ... -->
-  <arg name="modelo"   default="tm5_700"/>
+  <!-- Garra simulada (so log) ate o grupo confirmar o pino/logica da garra em poses_tm.yaml -->
+  <arg name="simular_gripper" default="true"/>
+  <!-- Pacote do tmr_ros1: <modelo>-moveit_config/launch/<modelo>_moveit_planning_execution.launch
+       (TM5X-900 -> tm5x-900; outros: tm5-900, tm5x-700, tm12, tm14 ...) -->
+  <arg name="modelo"   default="tm5x-900"/>
   <arg name="grupo"    default="tmr_arm"/>
+  <arg name="tm_node"  default="true"/>
+  <!-- true: o tm_node leva o braco para 'home' ao iniciar (so com 'home' ja gravada). -->
+  <arg name="ir_home_ao_iniciar" default="false"/>
 
-  <group if="$(eval modo == 'moveit')">
-    <include file="$(eval find(modelo + '_moveit_config') + '/launch/' + modelo + '_moveit_planning_execution.launch')">
-      <arg name="sim" value="$(arg sim)"/>
-      <arg name="robot_ip" value="$(arg robot_ip)"/>
-    </include>
-  </group>
+  <arg name="moveit_launch"
+       value="$(eval (find(modelo + '-moveit_config') + '/launch/' + modelo + '_moveit_planning_execution.launch') if modo == 'moveit' else '')"/>
 
-  <node pkg="celula_integrada" type="tm_node.py" name="tm_node" output="screen">
+  <!-- O launch do tmr_ros1 so declara robot_ip quando sim:=false -->
+  <include if="$(eval modo == 'moveit' and str(sim).lower() != 'true')" file="$(arg moveit_launch)">
+    <arg name="sim" value="false"/>
+    <arg name="robot_ip" value="$(arg robot_ip)"/>
+  </include>
+  <include if="$(eval modo == 'moveit' and str(sim).lower() == 'true')" file="$(arg moveit_launch)">
+    <arg name="sim" value="true"/>
+  </include>
+
+  <node if="$(arg tm_node)" pkg="celula_integrada" type="tm_node.py" name="tm_node" output="screen">
     <param name="poses" value="$(find celula_integrada)/config/poses_tm.yaml"/>
+    <!-- poses ensinadas com: rosrun celula_integrada gravar_pose.py <nome> -->
+    <param name="poses_gravadas" value="$(find celula_integrada)/config/poses_gravadas.yaml"/>
+    <!-- braco real: recusa mover para pose nao ensinada; sim:=true aceita os placeholders -->
+    <param name="exigir_poses_gravadas" value="$(eval str(sim).lower() != 'true')"/>
     <param name="modo"  value="$(arg modo)"/>
     <param name="grupo" value="$(arg grupo)"/>
     <param name="simular_gripper" value="$(arg simular_gripper)"/>
+    <param name="ir_home_ao_iniciar" value="$(arg ir_home_ao_iniciar)"/>
     <param name="tempo_etapa" value="2.0"/>
   </node>
 </launch>

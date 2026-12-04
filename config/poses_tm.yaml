@@ -1,7 +1,7 @@
 # Poses articulares do TM (radianos), ordem joint_1..joint_6.
-# ATENCAO: valores PLACEHOLDER. Reensine cada pose (TMflow ou RViz/MoveIt) e
-# atualize aqui. Para ler a pose atual:  rostopic echo -n1 /joint_states
-# Valide primeiro com o fake controller do MoveIt (estacao_tm.launch sim:=true).
+# ATENCAO: as poses abaixo sao PLACEHOLDERS, usadas so com sim:=true. No braco real o
+# tm_node usa apenas as poses ENSINADAS em config/poses_gravadas.yaml (gravar_pose.py).
+# Aqui ficam tambem o grupo do MoveIt, as velocidades e a configuracao da garra.
 grupo_moveit: "tmr_arm"
 vel_scaling: 0.2
 acc_scaling: 0.2

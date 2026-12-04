@@ -33,7 +33,11 @@ mudou, então o mapa em `maps/` foi refeito com o mesmo procedimento.
 |---|---|---|---|
 | **PC embarcado do Pioneer** `192.168.1.100` (ROS Master) | Hydro (Ubuntu 12.04, Python 2) | `roscore`, `RosAria`, `sicklms`, `static_transform_publisher`, `map_server`, `amcl`, `move_base` | `robo_completo.launch` |
 | **Notebook 1, Estação Maestro** | Melodic ou Noetic | `maestro`, `rviz` | `estacao_maestro.launch` |
-| **Notebook 2, Estação TM** (cabo de rede até o controlador do TM) | Melodic ou Noetic + `tmr_ros1` | `tm_driver`, `move_group`, `tm_node` | `estacao_tm.launch` |
+| **Notebook 2, Estação TM** (de preferência no cabo do roteador) | Melodic ou Noetic + `tmr_ros1` | `tm_driver`, `move_group`, `tm_node` | `estacao_tm.launch` |
+
+O braço **TM5X-900** (`192.168.1.50`, IP fixo configurado no TMflow) está ligado por cabo ao mesmo roteador da rede
+192.168.1.x. Assim o Pioneer (`.100`), os notebooks e o braço se enxergam sem rotas extras. O `tm_driver` conversa com
+o controlador pelas portas TCP 5891 (*Ethernet Slave*) e 5890 (nó *Listen*).
 
 Por que essa divisão:
 
@@ -183,7 +187,7 @@ o Pioneer já liberado.
 cd ~/catkin_ws/src
 git clone https://github.com/LR-O24/Celula-de-Manufatura-Flexivel.git celula_integrada
 # somente no Notebook 2 (TM): driver + MoveIt do TM
-git clone https://github.com/TechmanRobotInc/tmr_ros1.git
+git clone -b melodic https://github.com/TechmanRobotInc/tmr_ros1.git   # Noetic: -b noetic
 cd .. && rosdep install --from-paths src --ignore-src -y && catkin_make
 ```
 
@@ -205,7 +209,7 @@ com Python 2.7 e 3. A action `TransferPiece` é gerada nas três máquinas a par
 | 1 | Robô | `source env/env_robo.sh && roscore` |
 | 2 | Robô | `roslaunch celula_integrada robo_completo.launch init_x:=.. init_y:=.. init_a:=..` |
 | 3 | Notebook 1 | `source env/env_notebook.sh`; no RViz, **2D Pose Estimate** e esperar o AMCL convergir |
-| 4 | Notebook 2 | TMflow com o nó *Listen* ativo; `source env/env_notebook.sh && roslaunch celula_integrada estacao_tm.launch robot_ip:=<IP_TM> modelo:=tm5_700` |
+| 4 | Notebook 2 | TMflow com o nó *Listen* ativo; `source env/env_notebook.sh && roslaunch celula_integrada estacao_tm.launch` (padrões: `modelo:=tm5x-900`, `robot_ip:=192.168.1.50`; para só ler as juntas sem mover o braço: `tm_node:=false`) |
 | 5 | Notebook 1 | `roslaunch celula_integrada estacao_maestro.launch` |
 
 Parada de emergência do Pioneer: `rostopic pub -1 /move_base/cancel actionlib_msgs/GoalID -- {}` e o botão físico.
@@ -224,9 +228,24 @@ rosrun actionlib axclient.py /transfer_piece                   # TM isolado (Mel
 
 - [ ] **C4**: medir com o robô estacionado ao lado do TM e ajustar o `theta` para a peça ficar ao alcance do braço.
 - [ ] **Mapa**: se a mesa do TM ou outros móveis fixos mudarem de lugar, refazer o mapa (`mapeamento.launch` + `teleop.launch`).
-- [ ] **`config/poses_tm.yaml`**: as poses atuais são **placeholders**. Ensinar `home`, `pre_pick`, `pick`, `place_*` (`rostopic echo -n1 /joint_states`) e validar com `sim:=true`.
-- [ ] Modelo do TM (`modelo:=`), grupo MoveIt (`tmr_arm`), IP e pino da garra (`gripper.pin`).
+- [ ] **Poses do TM**: ensinar `home`, `pre_pick`, `pick`, `place_esquerda` e `place_direita` (veja abaixo). No braço real o `tm_node` **recusa** ir para uma pose que não foi ensinada.
+- [ ] Garra: confirmar pino e lógica em `config/poses_tm.yaml` (`gripper`) e só então usar `simular_gripper:=false`.
 - [ ] Footprint, caso a bandeja de peças sobre o Pioneer ultrapasse a carenagem.
+
+### Ensinar as poses do TM
+
+Com o roscore rodando, o projeto `Listen_task` no TMflow e o driver ativo, **sem** o `tm_node`:
+```bash
+roslaunch celula_integrada estacao_tm.launch tm_node:=false
+```
+Para cada pose, leve o braço até a posição pelo TMflow (jog ou botão FREE) e grave:
+```bash
+rosrun celula_integrada gravar_pose.py home        # e pre_pick, pick, place_esquerda, place_direita
+rosrun celula_integrada gravar_pose.py --listar    # mostra as gravadas (em graus) e as que faltam
+```
+As poses vão para [`config/poses_gravadas.yaml`](config/poses_gravadas.yaml), com os ângulos em radianos e o nome de
+cada junta. `pick` e `pre_pick` devem ser gravadas com o Pioneer parado em C4 e uma peça em cima. `pre_place_esquerda`
+e `pre_place_direita` são opcionais (aproximação das mesas). Gravar de novo um nome substitui a pose anterior.
 
 ## Roteiro do vídeo (até 4 min)
 
