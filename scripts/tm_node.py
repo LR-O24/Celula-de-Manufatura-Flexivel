@@ -36,6 +36,10 @@ class TMNode(object):
         if caminho_grav and os.path.exists(caminho_grav):
             with open(caminho_grav) as f:
                 grav = (yaml.safe_load(f) or {}).get("poses") or {}
+            for nome in [n for n, p in grav.items() if all(abs(v) < 1e-6 for v in p.values())]:
+                rospy.logwarn("Pose gravada '%s' esta toda zerada (gravada sem conexao com o "
+                              "braco?) e sera IGNORADA. Grave de novo.", nome)
+                del grav[nome]
             self.poses.update(grav)                          # {junta: rad} ensinadas no braco
             self.gravadas = set(grav)
         # No braco real, so move para poses ENSINADAS (gravar_pose.py), nunca placeholders.

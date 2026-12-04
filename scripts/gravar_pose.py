@@ -28,6 +28,25 @@ NOMES_ESPERADOS = ["home", "pre_pick", "pick", "pre_place_esquerda", "place_esqu
 OBRIGATORIAS = ["home", "pre_pick", "pick", "place_esquerda", "place_direita"]
 
 
+DICA_CONEXAO = (
+    "Confira: (1) TMflow > Setting > Connection > Ethernet Slave: STATUS Enable, Data Table com\n"
+    "Joint_Angle marcado e modo BINARY; (2) rostopic echo -n1 /feedback_states (is_svr_connected\n"
+    "e robot_link devem ser True); (3) mensagens de erro no terminal do estacao_tm.launch.")
+
+
+def ethernet_slave_conectado(timeout=3.0):
+    """True/False pelo /feedback_states do tm_driver; None se nao der para saber."""
+    try:
+        from tm_msgs.msg import FeedbackState
+    except ImportError:
+        return None
+    try:
+        fb = rospy.wait_for_message("/feedback_states", FeedbackState, timeout=timeout)
+    except rospy.ROSException:
+        return None
+    return bool(fb.is_svr_connected)
+
+
 def arquivo_padrao():
     try:
         import rospkg
@@ -56,9 +75,12 @@ def listar(poses):
     if not poses:
         print("Nenhuma pose gravada ainda.")
     for nome in sorted(poses):
-        graus = ["%7.2f" % math.degrees(poses[nome][j]) for j in JUNTAS_TM if j in poses[nome]]
-        print("%-20s J1..J6 (graus) = [%s]" % (nome, ", ".join(graus)))
-    faltam = [n for n in OBRIGATORIAS if n not in poses]
+        vals = [poses[nome][j] for j in JUNTAS_TM if j in poses[nome]]
+        graus = ["%7.2f" % math.degrees(v) for v in vals]
+        aviso = "   <- INVALIDA (zerada): grave de novo" if all(abs(v) < 1e-6 for v in vals) else ""
+        print("%-20s J1..J6 (graus) = [%s]%s" % (nome, ", ".join(graus), aviso))
+    faltam = [n for n in OBRIGATORIAS
+              if n not in poses or all(abs(v) < 1e-6 for v in poses[n].values())]
     print("\nFaltam (obrigatorias): %s" % (", ".join(faltam) if faltam else "nenhuma"))
 
 
@@ -91,6 +113,15 @@ def main():
     faltando = [j for j in JUNTAS_TM if j not in lidas]
     if faltando:
         print("ERRO: /joint_states sem as juntas %s (recebidas: %s)" % (faltando, list(js.name)))
+        sys.exit(1)
+    conectado = ethernet_slave_conectado()
+    if conectado is False:
+        print("ERRO: o tm_driver NAO esta conectado ao Ethernet Slave do braco "
+              "(/feedback_states is_svr_connected = False).\n" + DICA_CONEXAO)
+        sys.exit(1)
+    if all(abs(lidas[j]) < 1e-6 for j in JUNTAS_TM):
+        print("ERRO: as 6 juntas vieram exatamente 0.0. O tm_driver publica zeros enquanto nao "
+              "recebe dados do braco; pose NAO gravada.\n" + DICA_CONEXAO)
         sys.exit(1)
     poses[nome] = dict((j, round(float(lidas[j]), 5)) for j in JUNTAS_TM)
     salvar(caminho, poses)
