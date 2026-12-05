@@ -9,7 +9,9 @@ Uso (com 'estacao_tm.launch tm_node:=false' rodando e o Listen_task em Play no T
 1. Le a pose de config/poses_gravadas.yaml (recusa pose zerada ou inexistente).
 2. Confere a AREA DE TRABALHO (config/poses_tm.yaml, limites_juntas_graus; ex.: J1 entre
    -90 e 90 graus): o destino, a posicao atual e cada ponto da trajetoria planejada.
-3. Planeja com o MoveIt com restricao de caminho e mostra a trajetoria no RViz.
+3. Movimento PTP (juntas interpoladas em linha reta, suave, sem "zigue-zague"), com
+   cada ponto conferido na area de trabalho e na colisao do MoveIt. --ompl usa o
+   planejador por amostragem do MoveIt (o comportamento antigo).
 4. Mostra o deslocamento de cada junta e PERGUNTA antes de mover.
 Velocidade padrao: 10% da maxima do MoveIt (somada ao % de velocidade do TMflow).
 """
@@ -46,6 +48,9 @@ def pasta_config():
 def main():
     args = rospy.myargv(argv=sys.argv)[1:]
     vel = 0.10
+    usar_ompl = "--ompl" in args
+    if usar_ompl:
+        args.remove("--ompl")
     if "--vel" in args:
         i = args.index("--vel")
         vel = float(args[i + 1])
@@ -96,9 +101,24 @@ def main():
         a, b = math.degrees(atual[j]), math.degrees(alvo[j])
         print("%-18s %8.1f° %8.1f° %+8.1f°" % (j, a, b, b - a))
 
+    traj = None
+    metodo = "OMPL"
+    if not usar_ompl:
+        traj, motivo = seg.planejar_ptp(grupo, alvo, limites, vel)
+        if motivo == seg.JA_NA_POSE:
+            print("\nO braco ja esta na pose '%s'; nada a mover." % nome)
+            return
+        if traj is None and motivo != seg.SEM_SERVICO:
+            print("\nERRO: movimento PTP recusado: %s" % motivo)
+            sys.exit(1)
+        if traj is None:
+            print("\nAVISO: sem /check_state_validity para conferir o PTP; usando o OMPL.")
+        else:
+            metodo = "PTP (juntas em linha reta)"
     grupo.set_path_constraints(seg.restricao_caminho(limites))
-    grupo.set_joint_value_target(dict(alvo))
-    traj = seg.extrair_trajetoria(grupo.plan())
+    if traj is None:
+        grupo.set_joint_value_target(dict(alvo))
+        traj = seg.extrair_trajetoria(grupo.plan())
     if traj is None:
         grupo.clear_path_constraints()
         print("\nERRO: o MoveIt nao encontrou um plano ate '%s' dentro da area de trabalho." % nome)
@@ -111,7 +131,7 @@ def main():
 
     pontos = traj.joint_trajectory.points
     duracao = pontos[-1].time_from_start.to_sec()
-    print("\nPlano OK: %d pontos, ~%.1f s. Veja a trajetoria no RViz (Planned Path)." % (len(pontos), duracao))
+    print("\nPlano OK [%s]: %d pontos, ~%.1f s." % (metodo, len(pontos), duracao))
     print("Area de trabalho respeitada em todos os pontos: %s" % ", ".join(
         "%s [%.0f°, %.0f°]" % (j, math.degrees(a), math.degrees(b)) for j, (a, b) in sorted(limites.items())))
     print("Confirme que o caminho esta livre (Pioneer, mesas, pessoas) e que ha alguem no botao de emergencia.")

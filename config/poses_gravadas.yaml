@@ -29,6 +29,22 @@ poses:
     wrist_1_joint: -0.69953
     wrist_2_joint: 1.56853
     wrist_3_joint: 0.2796
+  # pre_place_*: PROVISORIAS, derivadas das poses ensinadas (braco erguido como em 'home').
+  # Regrave no braco se quiser ajustar:  rosrun celula_integrada gravar_pose.py pre_place_direita
+  pre_place_esquerda:          # = home (a home ja fica sobre a mesa da esquerda)
+    shoulder_1_joint: 1.55858
+    shoulder_2_joint: 0.04276
+    elbow_joint: 1.50762
+    wrist_1_joint: 0.07767
+    wrist_2_joint: 1.56835
+    wrist_3_joint: 0.27978
+  pre_place_direita:           # postura da home girada para o J1 de place_direita
+    shoulder_1_joint: -1.2624
+    shoulder_2_joint: 0.04276
+    elbow_joint: 1.50762
+    wrist_1_joint: 0.07767
+    wrist_2_joint: 1.56835
+    wrist_3_joint: 0.27978
   place_direita:
     shoulder_1_joint: -1.2624
     shoulder_2_joint: 0.84264

@@ -254,6 +254,13 @@ vale em três camadas: pose de destino recusada se estiver fora, MoveIt planejan
 gravar fora da faixa, e o `tm_node` e o `testar_pose.py` não movem o braço se ele já estiver fora: nesse caso, leve-o
 para dentro pelo TMflow.
 
+**Movimento PTP.** Com `modo_movimento: ptp` (padrão em `config/poses_tm.yaml`), cada trecho interpola as juntas em
+linha reta entre duas poses, como o PTP do TMflow. O movimento fica suave e previsível, sem o "zigue-zague" do
+planejador por amostragem do MoveIt (OMPL), e sem singularidades, porque não há cálculo cartesiano no caminho. Cada
+ponto intermediário passa pela área de trabalho e pela checagem de colisão do MoveIt (`/check_state_validity`). Se
+esse serviço não existir, o nó usa o OMPL com a restrição de J1. Ciclo completo do braço:
+`pre_pick → pick → (fecha) → pre_pick → pre_place_X → place_X → (abre) → pre_place_X → home`.
+
 **Primeiro movimento pelo ROS, uma pose por vez.** Com o `Listen_task` em Play (`is_sct_connected: True`):
 ```bash
 rosrun celula_integrada testar_pose.py home          # planeja, mostra no RViz e pergunta antes de mover

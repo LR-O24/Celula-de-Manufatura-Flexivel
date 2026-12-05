@@ -62,6 +62,11 @@ class TMNode(object):
         self.simular_gripper = rospy.get_param("~simular_gripper", False) or self.modo == "simulado"
         self.tempo_etapa = float(rospy.get_param("~tempo_etapa", 2.0))
 
+        # ptp: juntas interpoladas em linha reta (suave, como o PTP do TMflow; padrao)
+        # ompl: planejador por amostragem do MoveIt (pode fazer "zigue-zague")
+        self.modo_movimento = str(self.cfg.get("modo_movimento", "ptp")).lower()
+        self.vel_scaling = float(self.cfg.get("vel_scaling", 0.2))
+
         self.group = None
         if self.modo == "moveit":
             import moveit_commander
@@ -74,8 +79,9 @@ class TMNode(object):
             if self.limites:
                 # o planejador nao pode sair da area de trabalho em nenhum ponto do caminho
                 self.group.set_path_constraints(seg.restricao_caminho(self.limites))
-            rospy.loginfo("MoveIt! pronto (grupo %s, frame %s, efetuador %s)", nome_grupo,
-                          self.group.get_planning_frame(), self.group.get_end_effector_link())
+            rospy.loginfo("MoveIt! pronto (grupo %s, frame %s, efetuador %s, movimento %s)", nome_grupo,
+                          self.group.get_planning_frame(), self.group.get_end_effector_link(),
+                          self.modo_movimento)
         else:
             rospy.logwarn("tm_node em modo SIMULADO: nenhum movimento real sera executado.")
 
@@ -128,9 +134,21 @@ class TMNode(object):
                          "; ".join(v))
             return False
         # planeja -> confere cada ponto -> executa (nunca executa um plano nao conferido)
-        self.group.set_joint_value_target(dict(alvo))
-        traj = seg.extrair_trajetoria(self.group.plan())
-        self.group.clear_pose_targets()
+        traj = None
+        if self.modo_movimento == "ptp":
+            traj, motivo = seg.planejar_ptp(self.group, alvo, self.limites, self.vel_scaling)
+            if motivo == seg.JA_NA_POSE:
+                rospy.loginfo("Ja na pose '%s'; nada a mover.", nome)
+                return True
+            if traj is None and motivo != seg.SEM_SERVICO:
+                rospy.logerr("Movimento PTP ate '%s' recusado: %s", nome, motivo)
+                return False
+            if traj is None:
+                rospy.logwarn("Sem /check_state_validity para conferir o PTP; usando o OMPL.")
+        if traj is None:
+            self.group.set_joint_value_target(dict(alvo))
+            traj = seg.extrair_trajetoria(self.group.plan())
+            self.group.clear_pose_targets()
         if traj is None:
             rospy.logerr("MoveIt! nao encontrou plano ate '%s' dentro da area de trabalho", nome)
             return False

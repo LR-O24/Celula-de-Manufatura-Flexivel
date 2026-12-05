@@ -77,3 +77,73 @@ def extrair_trajetoria(plano):
 def checar_trajetoria(traj, limites):
     jt = traj.joint_trajectory
     return violacoes_trajetoria(jt.joint_names, [p.positions for p in jt.points], limites)
+
+
+# ------------------------------------------------------------ movimento PTP
+# Interpolacao LINEAR das juntas entre a pose atual e o destino (como o PTP do
+# TMflow): caminho suave e previsivel, sem o "zigue-zague" do planejador por
+# amostragem (OMPL) e sem singularidade (nao ha calculo cartesiano no caminho).
+JA_NA_POSE = "ja_na_pose"
+SEM_SERVICO = "sem_servico_validade"
+PASSO_PTP_RAD = math.radians(2.0)     # distancia maxima entre pontos conferidos
+TOL_JA_NA_POSE_RAD = math.radians(0.2)
+
+
+def interpolar(inicio, fim, nomes, passo_max=PASSO_PTP_RAD):
+    """Pontos [posicoes na ordem 'nomes'] de inicio ate fim (inclusive), em linha reta
+    no espaco das juntas, com no maximo 'passo_max' rad de variacao por junta."""
+    maior = max(abs(float(fim[j]) - float(inicio[j])) for j in nomes)
+    n = max(1, int(math.ceil(maior / passo_max)))
+    return [[float(inicio[j]) + (float(fim[j]) - float(inicio[j])) * k / float(n) for j in nomes]
+            for k in range(n + 1)]
+
+
+def ja_na_pose(atual, alvo, nomes, tol=TOL_JA_NA_POSE_RAD):
+    return max(abs(float(alvo[j]) - float(atual[j])) for j in nomes) < tol
+
+
+def planejar_ptp(grupo, alvo, limites, vel_scaling):
+    """Trajetoria PTP conferida (limites + colisao do MoveIt) e temporizada.
+
+    Retorna (RobotTrajectory, '') ou (None, motivo). motivo == JA_NA_POSE quando nao ha
+    o que mover; == SEM_SERVICO quando nao da para conferir colisao (use o OMPL)."""
+    import rospy
+    from moveit_msgs.msg import RobotTrajectory
+    from moveit_msgs.srv import GetStateValidity, GetStateValidityRequest
+    from trajectory_msgs.msg import JointTrajectoryPoint
+
+    nomes = grupo.get_active_joints()
+    atual = dict(zip(nomes, grupo.get_current_joint_values()))
+    if ja_na_pose(atual, alvo, nomes):
+        return None, JA_NA_POSE
+    pontos = interpolar(atual, alvo, nomes)
+    v = violacoes_trajetoria(nomes, pontos, limites)
+    if v:
+        return None, "fora da area de trabalho: " + v[0]
+
+    try:
+        rospy.wait_for_service("/check_state_validity", timeout=2.0)
+    except rospy.ROSException:
+        return None, SEM_SERVICO
+    validade = rospy.ServiceProxy("/check_state_validity", GetStateValidity)
+    req = GetStateValidityRequest()
+    req.group_name = grupo.get_name()
+    req.robot_state.joint_state.name = list(nomes)
+    for i, pos in enumerate(pontos):
+        req.robot_state.joint_state.position = list(pos)
+        resp = validade(req)
+        if not resp.valid:
+            corpos = sorted(set("%s/%s" % (c.contact_body_1, c.contact_body_2) for c in resp.contacts))
+            return None, "colisao no ponto %d/%d (%s)" % (i + 1, len(pontos), ", ".join(corpos) or "?")
+
+    traj = RobotTrajectory()
+    traj.joint_trajectory.joint_names = list(nomes)
+    for pos in pontos:
+        p = JointTrajectoryPoint()
+        p.positions = list(pos)
+        traj.joint_trajectory.points.append(p)
+    # velocidades/aceleracoes e tempos respeitando os limites do robo (x vel_scaling)
+    traj = grupo.retime_trajectory(grupo.get_current_state(), traj, vel_scaling)
+    if not traj.joint_trajectory.points:
+        return None, "falha ao temporizar a trajetoria"
+    return traj, ""

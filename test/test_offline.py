@@ -31,6 +31,13 @@ class TestOrdenacao(unittest.TestCase):
                          [("P1", "C1"), ("P1", "C3"), ("P2", "C1"), ("P3", "C2")])
         self.assertEqual([m["idx_original"] for m in fila], [1, 3, 2, 0])
 
+    def test_peca_e_lado_conforme_enunciado(self):
+        """Enunciado: P1 -> esquerda (prioridade 1), P2 -> direita (2), P3 -> esquerda (3)."""
+        cat = ordenacao.carregar(PLANO)["catalogo_pecas"]
+        self.assertEqual({p: (c["destino_tm"], c["prioridade"], c["max_vel"]) for p, c in cat.items()},
+                         {"P1": ("esquerda", 1, 0.5), "P2": ("direita", 2, 0.3),
+                          "P3": ("esquerda", 3, 0.4)})
+
     def test_empate_preserva_ordem_do_arquivo(self):
         cfg = {"locais": {"C1": [0, 0, 0], "C2": [1, 0, 0], "C4": [2, 0, 0]},
                "catalogo_pecas": {"A": {"max_vel": .3, "destino_tm": "direita", "prioridade": 2},
@@ -98,6 +105,38 @@ class TestAreaDeTrabalhoTM(unittest.TestCase):
         boa = [[math.radians(a), 1.0] for a in (-72, -30, 0, 45, 89.9)]
         self.assertEqual(len(self.seg.violacoes_trajetoria(nomes, ruim, self.limites)), 1)
         self.assertEqual(self.seg.violacoes_trajetoria(nomes, boa, self.limites), [])
+
+    def test_todas_as_poses_do_ciclo_existem(self):
+        for nome in ("home", "pre_pick", "pick", "pre_place_esquerda", "place_esquerda",
+                     "pre_place_direita", "place_direita"):
+            self.assertIn(nome, self.gravadas, nome)
+
+    def test_ptp_entre_poses_do_ciclo_fica_na_area(self):
+        """Cada trecho do ciclo, interpolado em linha reta, respeita J1 em [-90, 90]."""
+        nomes = ["shoulder_1_joint", "shoulder_2_joint", "elbow_joint",
+                 "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"]
+        g = self.gravadas
+        for lado in ("esquerda", "direita"):
+            seq = ["home", "pre_pick", "pick", "pre_pick", "pre_place_" + lado,
+                   "place_" + lado, "pre_place_" + lado, "home"]
+            for a, b in zip(seq, seq[1:]):
+                pontos = self.seg.interpolar(g[a], g[b], nomes)
+                self.assertEqual(self.seg.violacoes_trajetoria(nomes, pontos, self.limites), [],
+                                 "%s -> %s" % (a, b))
+
+    def test_interpolacao_linear(self):
+        nomes = ["a", "b"]
+        pts = self.seg.interpolar({"a": 0.0, "b": 1.0}, {"a": 0.2, "b": 0.0}, nomes,
+                                  passo_max=math.radians(2))
+        self.assertEqual(pts[0], [0.0, 1.0])
+        self.assertAlmostEqual(pts[-1][0], 0.2)
+        self.assertAlmostEqual(pts[-1][1], 0.0)
+        passos = [max(abs(p[i] - q[i]) for i in range(2)) for p, q in zip(pts, pts[1:])]
+        self.assertTrue(max(passos) <= math.radians(2) + 1e-9)
+        # monotono: sem "zigue-zague"
+        self.assertTrue(all(q[1] <= p[1] for p, q in zip(pts, pts[1:])))
+        self.assertTrue(self.seg.ja_na_pose({"a": 0.0}, {"a": math.radians(0.1)}, ["a"]))
+        self.assertFalse(self.seg.ja_na_pose({"a": 0.0}, {"a": math.radians(1)}, ["a"]))
 
     def test_restricao_simetrica(self):
         lo, hi = self.limites["shoulder_1_joint"]
