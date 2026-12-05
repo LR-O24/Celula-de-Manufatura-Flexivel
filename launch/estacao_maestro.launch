@@ -34,6 +34,9 @@
     <param name="tol_inicio_pos" value="0.30"/>          <!-- m -->
     <param name="tol_inicio_ang_deg" value="20.0"/>
     <param name="exigir_braco_home" value="true"/>        <!-- le /tm_node/estado -->
+    <!-- Com a IHM: o Maestro espera o botao 'Plano completo' (/maestro/iniciar) e aceita
+         varias baterias seguidas; sem IHM ele comeca sozinho, como antes. -->
+    <param name="aguardar_inicio" value="$(arg ihm)"/>
     <param name="abortar_se_tm_falhar" value="true"/>     <!-- falha do braco: para tudo com o Pioneer em C4 -->
   </node>
 
@@ -50,5 +53,6 @@
     <param name="mapa"           value="$(find celula_integrada)/maps/arena.yaml"/>
     <param name="web"            value="$(find celula_integrada)/web"/>
     <param name="dwa_ns"         value="/move_base/DWAPlannerROS"/>
+    <param name="cov_max_validacao" value="0.05"/>
   </node>
 </launch>

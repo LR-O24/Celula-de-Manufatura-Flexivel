@@ -1007,6 +1007,9 @@ class RosCelulaBackend(CelulaBackendBase):
         self.tm_ac = actionlib.SimpleActionClient("transfer_piece", TransferPieceAction)
         self.srv_amcl_nomotion = rospy.ServiceProxy("request_nomotion_update", Empty)
         self.srv_tm_home = rospy.ServiceProxy("/tm_node/ir_home", Trigger)
+        self.srv_maestro_iniciar = rospy.ServiceProxy("/maestro/iniciar", Trigger)
+        # mesmo limite de covariancia do Maestro na validacao de C4 (m^2)
+        self.cov_max_validacao = float(rospy.get_param("~cov_max_validacao", 0.05))
 
         self.dwa = None
         self.chaves_vel = []
@@ -1210,6 +1213,8 @@ class RosCelulaBackend(CelulaBackendBase):
             elif est == "BATERIA" and ev in ("fim", "ABORTADA"):
                 self.pioneer["estado"] = "IDLE"
                 self.pioneer["acao"] = "Bateria do Maestro finalizada (%s)" % ev
+            elif est == "BATERIA" and ev == "aguardando_inicio":
+                self.pioneer["acao"] = "Maestro pronto: prepare a celula (Reset) e clique em 'Plano completo'"
         self.registrar_evento("MAESTRO", "info", "[%s/%s] %s" % (
             d.get("estado", ""), d.get("evento", ""), d.get("detalhe", "")))
 
@@ -1332,8 +1337,8 @@ class RosCelulaBackend(CelulaBackendBase):
         self.registrar_evento("PIONEER", "erro", "Timeout navegando para %s" % nome)
         return False
 
-    def _medir_amcl(self, n_amostras=5):
-        xs, ys, yaws = [], [], []
+    def _medir_amcl(self, n_amostras=5, com_cov=False):
+        xs, ys, yaws, covs = [], [], [], []
         for _ in range(n_amostras):
             with self.lock:
                 antes = self.amcl_cont
@@ -1355,7 +1360,9 @@ class RosCelulaBackend(CelulaBackendBase):
             xs.append(p.position.x)
             ys.append(p.position.y)
             yaws.append(self._yaw(p.orientation))
-        return (cu.mediana(xs), cu.mediana(ys), cu.media_circular(yaws))
+            covs.append(max(m.pose.covariance[0], m.pose.covariance[7]))
+        pose = (cu.mediana(xs), cu.mediana(ys), cu.media_circular(yaws))
+        return (pose, max(covs)) if com_cov else pose
 
     def _girar_odom(self, delta):
         if self.odom_pose is None or abs(delta) < math.radians(0.3):
@@ -1396,16 +1403,28 @@ class RosCelulaBackend(CelulaBackendBase):
         with self.lock:
             self.pioneer["estado"] = "VALIDA_POSE"
             self.pioneer["acao"] = "Validando pose fina em C4 (<5cm, <3 deg)"
-        for it in range(7):
+        it, remedicoes = 0, 0
+        while it < 7:
             if self.emergencia or self.cancelar_worker.is_set():
                 return False
             time.sleep(0.5)
-            pose = self._medir_amcl()
-            if pose is None:
+            medida = self._medir_amcl(com_cov=True)
+            if medida is None:
                 self.registrar_evento("PIONEER", "erro", "Sem /amcl_pose para validar C4")
                 return False
+            pose, cov = medida
             e, dth, _, _ = cu.erro_pose(alvo, pose)
-            if cu.dentro_tolerancia(alvo, pose, 0.05, math.radians(3.0)):
+            sit = cu.avaliar_validacao(alvo, pose, cov, 0.05, math.radians(3.0), self.cov_max_validacao)
+            if sit == "covariancia_alta":
+                remedicoes += 1
+                self.registrar_evento("PIONEER", "aviso", "AMCL incerto em C4 (cov %.3f > %.3f): medindo de novo (%d/5)" % (
+                    cov, self.cov_max_validacao, remedicoes))
+                if remedicoes >= 5:
+                    self.registrar_evento("PIONEER", "erro", "Covariancia do AMCL nao baixou: validacao de C4 recusada")
+                    return False
+                time.sleep(1.0)
+                continue
+            if sit == "ok":
                 with self.lock:
                     self.pioneer["estado"] = "IDLE"
                     self.pioneer["acao"] = "Alinhado em C4 (erro %.1fcm, %.1f deg)" % (e * 100, math.degrees(dth))
@@ -1413,16 +1432,36 @@ class RosCelulaBackend(CelulaBackendBase):
                 return True
             if it == 6:
                 break
+            it += 1
             passos = cu.plano_correcao(alvo, pose, 0.05)
             self.registrar_evento("PIONEER", "info", "Correcao fina iter %d (erro %.1fcm, %.1f deg)" % (
-                it + 1, e * 100, math.degrees(dth)))
+                it, e * 100, math.degrees(dth)))
             for tipo, val in passos:
                 (self._girar_odom if tipo == "girar" else self._andar_odom)(val)
         self.registrar_evento("PIONEER", "erro", "Nao convergiu em C4 apos 6 correcoes")
         return False
 
+    # ---- trava de seguranca: o Pioneer so anda com o braco em HOME
+    def _braco_libera_pioneer(self, esperar_s=0.0):
+        """True se o braco esta em HOME (ou se o tm_node nao esta na rede). Espera ate esperar_s."""
+        fim = time.time() + esperar_s
+        while True:
+            with self.lock:
+                tm_on = bool(self.conexoes.get("tm_action_ok"))
+                est = self.tm.get("estado")
+            if not tm_on or est == "HOME":
+                return True
+            if time.time() >= fim or self.emergencia or self.cancelar_worker.is_set():
+                self.registrar_evento("PIONEER", "aviso",
+                                      "Pioneer bloqueado: braco TM fora de HOME (estado %s). Use 'TM -> Home'." % est)
+                return False
+            time.sleep(0.2)
+
     # ---- execucoes chamadas pelas threads de comando
     def _exec_pioneer_goto(self, local, validar_c4):
+        if not self._braco_libera_pioneer():
+            self._finalizar_tarefa("Bloqueado: braco TM fora de HOME")
+            return
         ok = self._ros_navegar(local)
         if ok and validar_c4 and local == "C4":
             ok = self._validar_corrigir_c4()
@@ -1477,6 +1516,8 @@ class RosCelulaBackend(CelulaBackendBase):
 
     def _exec_uma_missao_ros(self, peca, origem, destino):
         info = self.catalogo[peca]
+        if not self._braco_libera_pioneer(esperar_s=60.0):
+            return False
         self.definir_velocidades(pioneer_vel=0.35)
         if not self._ros_navegar(origem):
             return False
@@ -1546,6 +1587,27 @@ class RosCelulaBackend(CelulaBackendBase):
         self.registrar_evento("MAESTRO", "ok", "PICK_CLEAR confirmado: Pioneer liberado!")
         return True
 
+    def cmd_plano_completo(self):
+        """Com o Maestro no ar (estacao_maestro.launch), dispara a bateria NELE: ele aplica
+        todas as regras e gera o execucao_celula.csv. Sem Maestro, a IHM executa sozinha."""
+        with self.lock:
+            if self.emergencia:
+                return False, "Emergencia ativa! Clique em 'Resetar Celula' antes."
+            if self.ctrl_ocupado:
+                return False, "Ja existe um comando da IHM em andamento (%s)." % self.ctrl_modo
+        try:
+            self.rospy.wait_for_service("/maestro/iniciar", timeout=1.0)
+        except Exception:
+            self.registrar_evento("IHM", "aviso",
+                                  "Maestro nao encontrado: executando o plano pela propria IHM (SEM o CSV do Maestro)")
+            return CelulaBackendBase.cmd_plano_completo(self)
+        try:
+            resp = self.srv_maestro_iniciar()
+        except Exception as e:
+            return False, "Falha ao chamar /maestro/iniciar: %s" % e
+        self.registrar_evento("MAESTRO", "ok" if resp.success else "aviso", resp.message)
+        return bool(resp.success), resp.message
+
     def _exec_missao_completa(self, peca, origem, destino):
         ok = self._exec_uma_missao_ros(peca, origem, destino)
         if ok:
@@ -1598,8 +1660,11 @@ class RosCelulaBackend(CelulaBackendBase):
         # 1) Primeiro garante que o braco suba/volte para Home antes do Pioneer entrar em C4
         if self.conexoes.get("tm_action_ok"):
             self._chamar_ir_home_tm()
-        # 2) Navega o Pioneer ate C4 (origem) e alinha fino
+        # 2) Navega o Pioneer ate C4 (origem) e alinha fino -- so com o braco em HOME
         ok_nav = True
+        if not self._braco_libera_pioneer(esperar_s=5.0):
+            self._finalizar_tarefa("Reset parcial: braco fora de HOME, Pioneer nao foi movido")
+            return
         if self.conexoes.get("move_base_ok"):
             self.definir_velocidades(pioneer_vel=0.35)
             ok_nav = self._ros_navegar("C4")

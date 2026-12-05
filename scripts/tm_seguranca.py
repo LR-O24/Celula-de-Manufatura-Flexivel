@@ -172,8 +172,9 @@ class Acompanhamento(object):
         return False
 
 
-def esperar_parado(grupo, alvo=None, timeout=120.0, tol=TOL_CHEGADA_RAD):
+def esperar_parado(grupo, alvo=None, timeout=120.0, tol=TOL_CHEGADA_RAD, cancelado=None):
     """Bloqueia ate o braco estar PARADO (e, se 'alvo', dentro de tol do alvo).
+    'cancelado': funcao opcional; se retornar True (ex.: emergencia), desiste na hora.
     Retorna (ok, leitura_atual)."""
     import time
     import rospy
@@ -182,6 +183,8 @@ def esperar_parado(grupo, alvo=None, timeout=120.0, tol=TOL_CHEGADA_RAD):
     fim = time.time() + timeout
     atual = None
     while time.time() < fim and not rospy.is_shutdown():
+        if cancelado is not None and cancelado():
+            return False, atual
         atual = dict(zip(nomes, grupo.get_current_joint_values()))
         if acomp.atualizar(atual, time.time()):
             return True, atual

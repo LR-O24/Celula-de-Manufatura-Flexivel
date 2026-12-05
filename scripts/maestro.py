@@ -26,7 +26,7 @@ from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Bool, String
-from std_srvs.srv import Empty
+from std_srvs.srv import Empty, Trigger, TriggerResponse
 
 from celula_integrada.msg import TransferPieceAction, TransferPieceGoal
 
@@ -113,7 +113,11 @@ class Maestro(object):
         self.abortar_se_tm_falhar = bool(g("~abortar_se_tm_falhar", True))
         self.abortar = None
         self.emergencia = False
-        self.ativo = True
+        # aguardar_inicio: nao comeca sozinho; espera /maestro/iniciar (botao da IHM) e,
+        # ao terminar, volta a esperar (varias baterias sem reiniciar o launch)
+        self.aguardar_inicio = bool(g("~aguardar_inicio", False))
+        self.evt_iniciar = threading.Event()
+        self.ativo = not self.aguardar_inicio
         self.estado_tm = None
         self.dwa_ns = g("~dwa_ns", "/move_base/DWAPlannerROS")
         self.v_ang_corr = float(g("~vel_ang_correcao", 0.3))
@@ -168,6 +172,7 @@ class Maestro(object):
         self.liberado = threading.Event()
         self.tm_falhou = False
         rospy.on_shutdown(self._shutdown)
+        self.srv_iniciar = rospy.Service("/maestro/iniciar", Trigger, self._srv_iniciar)
 
     # ----------------------------------------------------------------- util
     def _registrar_evento(self, missao, peca, origem, estado, evento, detalhe=""):
@@ -204,18 +209,56 @@ class Maestro(object):
             return
         self.emergencia = True
         self.abortar = "emergencia acionada pela IHM"
-        try:
-            self.mb.cancel_all_goals()
-        except Exception:
-            pass
-        try:
-            self.tm.cancel_all_goals()
-        except Exception:
-            pass
+        # a mensagem pode chegar ainda durante o __init__: so usa o que ja existe
+        for nome in ("mb", "tm"):
+            try:
+                getattr(self, nome).cancel_all_goals()
+            except Exception:
+                pass
         self.parar()
-        self.liberado.set()
-        self.tm_livre.set()
+        for nome in ("liberado", "tm_livre"):
+            evt = getattr(self, nome, None)
+            if evt is not None:
+                evt.set()
         self.log("-", "-", "-", "EMERGENCIA", "acionada", "parada imediata solicitada")
+
+    # ------------------------------------------------- disparo pela IHM
+    def _srv_iniciar(self, _req):
+        if self.ativo:
+            return TriggerResponse(success=False, message="Maestro ja esta executando uma bateria")
+        if not self.aguardar_inicio:
+            return TriggerResponse(success=False, message="Maestro nao esta em modo aguardar_inicio")
+        self.evt_iniciar.set()
+        return TriggerResponse(success=True, message="Bateria do Maestro iniciada (%d missoes)" % len(self.fila))
+
+    def _nova_bateria(self):
+        """Zera o estado e abre um CSV novo (o anterior ja foi arquivado em baterias/)."""
+        self.abortar, self.emergencia, self.tm_falhou = None, False, False
+        self.liberado.clear()
+        self.tm_livre.set()
+        self.ativo = True
+        self._csv_log.fechar()
+        self._csv_log = cu.LogCSV(self.log_path, lambda: rospy.Time.now().to_sec(), rospy.loginfo)
+        self.log("-", "-", "-", "INIT", "plano_arquivo",
+                 " ".join(ordenacao.descrever(self.cfg["plano"], self.catalogo)))
+        self.log("-", "-", "-", "INIT", "fila_ordenada",
+                 " ".join(ordenacao.descrever(self.fila, self.catalogo)))
+
+    def executar(self):
+        if not self.aguardar_inicio:
+            self.run()
+            return
+        while not rospy.is_shutdown():
+            self.ativo = False
+            self.log("-", "-", "-", "BATERIA", "aguardando_inicio",
+                     "clique em 'Plano completo' na IHM (ou rosservice call /maestro/iniciar)")
+            rospy.loginfo("Maestro aguardando o inicio pela IHM (/maestro/iniciar)...")
+            while not self.evt_iniciar.wait(0.2):
+                if rospy.is_shutdown():
+                    return
+            self.evt_iniciar.clear()
+            self._nova_bateria()
+            self.run()
 
     def _esperar_servidor(self, cliente, nome):
         while not rospy.is_shutdown():
@@ -633,6 +676,6 @@ class Maestro(object):
 if __name__ == "__main__":
     rospy.init_node("maestro")
     try:
-        Maestro().run()
+        Maestro().executar()
     except rospy.ROSInterruptException:
         pass

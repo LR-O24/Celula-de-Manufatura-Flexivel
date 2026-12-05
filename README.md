@@ -302,6 +302,29 @@ com Python 2.7 e 3. A action `TransferPiece` é gerada nas três máquinas a par
 
 Parada de emergência do Pioneer: `rostopic pub -1 /move_base/cancel actionlib_msgs/GoalID -- {}` e o botão físico.
 
+### Teste pela IHM Online
+
+O `estacao_maestro.launch` sobe Maestro, RViz e IHM juntos (`ihm:=true`, padrão). Com a IHM, o Maestro **não começa
+sozinho**: ele fica em `BATERIA aguardando_inicio` até alguém clicar em **"Executar Plano Completo"**, que chama
+`/maestro/iniciar`. A bateria roda no Maestro, com as mesmas regras e o mesmo `execucao_celula.csv`. Ao terminar, o
+Maestro volta a esperar o próximo clique. Cada bateria gera um CSV novo, e a anterior fica em `~/celula_logs/baterias/`.
+
+1. Abra `http://<IP_DA_VM>:8080` em qualquer computador ou celular da rede `192.168.1.x`.
+2. **"Resetar Célula"**: leva o braço para `home` (saindo pela pre-pose) e só então o Pioneer para C4.
+3. **"Executar Plano Completo (YAML)"**: dispara a bateria no Maestro.
+
+Regras de segurança da IHM no modo ROS:
+- o Pioneer só anda (comandos diretos, missão, reset) com o braço em `HOME`;
+- comandos diretos ficam bloqueados enquanto o Maestro executa uma bateria;
+- a validação de C4 da IHM usa o mesmo limite de covariância do Maestro;
+- **Emergência**: cancela o `move_base`, para o Pioneer (`/cmd_vel` zero) e manda **STOP** ao controlador do TM
+  (`tm_driver/set_event`). O braço fica parado onde está, sem voltar sozinho, até o **Reset**. Depois de uma emergência
+  durante uma bateria, o Maestro aborta a bateria e volta a esperar. **A emergência da IHM é por software: o botão físico
+  do Pioneer e o do TM continuam sendo a proteção principal.**
+
+Se o Maestro não estiver no ar (por exemplo, `roslaunch celula_integrada ihm.launch` sozinho), o botão de plano completo
+executa pela própria IHM e avisa que **não gera o CSV do Maestro**.
+
 ### Testes por etapas
 
 ```bash

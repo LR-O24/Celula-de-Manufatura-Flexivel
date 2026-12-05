@@ -20,7 +20,7 @@ import sys
 import actionlib
 import rospy
 import yaml
-from std_msgs.msg import Float32, String
+from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger, TriggerResponse
 
 from celula_integrada.msg import (TransferPieceAction, TransferPieceFeedback,
@@ -113,6 +113,10 @@ class TMNode(object):
         self.telemetria_pub = rospy.Publisher("~telemetria", String, queue_size=1, latch=True)
         rospy.Subscriber("~set_vel_scaling", Float32, self._set_vel_cb, queue_size=1)
         self.srv_home = rospy.Service("~ir_home", Trigger, self._srv_ir_home)
+        # Emergencia da IHM: PARA o braco (STOP no Listen node do TMflow) e bloqueia
+        # novos movimentos ate o reset (Bool False). Nao substitui o botao fisico.
+        self.emergencia = False
+        rospy.Subscriber("/celula/emergencia", Bool, self._emergencia_cb, queue_size=1)
 
         self.server = actionlib.SimpleActionServer(
             "transfer_piece", TransferPieceAction, self.execute, auto_start=False)
@@ -130,7 +134,37 @@ class TMNode(object):
             return nome in self.gravadas
         return nome in self.poses
 
+    def _emergencia_cb(self, msg):
+        if not msg.data:
+            if self.emergencia:
+                rospy.logwarn("Emergencia liberada (reset da IHM): movimentos permitidos de novo.")
+            self.emergencia = False
+            return
+        if self.emergencia:
+            return
+        self.emergencia = True
+        rospy.logerr("EMERGENCIA da IHM: parando o braco.")
+        self.acao_atual = "PARADO (EMERGENCIA)"
+        if self.group is not None:
+            try:
+                self.group.stop()              # cancela a trajetoria no MoveIt
+            except Exception:
+                pass
+            try:                               # e para o controlador do TM de fato
+                from tm_msgs.srv import SetEvent, SetEventRequest
+                rospy.wait_for_service("tm_driver/set_event", timeout=1.0)
+                rospy.ServiceProxy("tm_driver/set_event", SetEvent)(
+                    SetEventRequest(func=SetEventRequest.STOP, arg0=0, arg1=0))
+            except Exception as e:
+                rospy.logerr("Nao foi possivel enviar STOP ao tm_driver (%s): use o botao fisico!", e)
+        if self.server.is_active():
+            self.server.preempt_request = True
+        self._publicar_estado()
+
     def ir_para(self, nome):
+        if self.emergencia:
+            rospy.logerr("Emergencia ativa: movimento ate '%s' recusado.", nome)
+            return False
         self.pose_alvo = nome
         self.acao_atual = "Movendo para %s" % nome
         self._publicar_estado()
@@ -153,7 +187,8 @@ class TMNode(object):
             rospy.logerr("Pose '%s' fora da area de trabalho (%s); movimento recusado.", nome, "; ".join(v))
             return False
         # so planeja a partir do braco PARADO (senao o ponto inicial ja esta errado)
-        parado, atual = seg.esperar_parado(self.group, None, timeout=self.timeout_chegada)
+        parado, atual = seg.esperar_parado(self.group, None, timeout=self.timeout_chegada,
+                                              cancelado=lambda: self.emergencia)
         if not parado:
             rospy.logerr("Braco nao parou em %.0f s; movimento ate '%s' recusado.", self.timeout_chegada, nome)
             return False
@@ -191,7 +226,8 @@ class TMNode(object):
             rospy.logerr("MoveIt! falhou ao executar ate '%s'", nome)
             return False
         # o execute() do driver retorna antes do braco chegar: espera a CHEGADA real
-        chegou, atual = seg.esperar_parado(self.group, alvo, timeout=self.timeout_chegada)
+        chegou, atual = seg.esperar_parado(self.group, alvo, timeout=self.timeout_chegada,
+                                              cancelado=lambda: self.emergencia)
         if not chegou:
             rospy.logerr("Braco nao chegou em '%s' em %.0f s.", nome, self.timeout_chegada)
             return False
@@ -325,6 +361,14 @@ class TMNode(object):
                         raise Preemptado()
                     mover(valor)
         except Preemptado:
+            if self.emergencia:
+                # emergencia: o braco fica PARADO onde esta (nada de voltar sozinho)
+                rospy.logerr("Missao do TM interrompida por EMERGENCIA; braco parado.")
+                self.etapa_atual = "EMERGENCIA"
+                self.acao_atual = "PARADO (EMERGENCIA) - use Reset na IHM"
+                res.success, res.message = False, "emergencia"
+                self.server.set_preempted(res)
+                return
             rospy.logwarn("Missao do TM preemptada; voltando para home pela pre-pose.")
             self.etapa_atual = "PREEMPTADO"
             self.acao_atual = "Cancelado; voltando para Home"
@@ -336,6 +380,13 @@ class TMNode(object):
             self.server.set_preempted(res)
             return
         except Exception as e:
+            if self.emergencia:
+                rospy.logerr("Missao do TM interrompida por EMERGENCIA (%s); braco parado.", e)
+                self.etapa_atual = "EMERGENCIA"
+                self.acao_atual = "PARADO (EMERGENCIA) - use Reset na IHM"
+                res.success, res.message = False, "emergencia"
+                self.server.set_aborted(res)
+                return
             rospy.logerr("TM abortado: %s. Voltando para home pela pre-pose.", e)
             self.etapa_atual = "ERRO"
             self.acao_atual = "Erro (%s); voltando para Home" % e
