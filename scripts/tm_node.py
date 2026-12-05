@@ -70,6 +70,8 @@ class TMNode(object):
         self.modo_movimento = str(self.cfg.get("modo_movimento", "ptp")).lower()
         self.vel_scaling = float(self.cfg.get("vel_scaling", 0.2))
         self.acc_scaling = float(self.cfg.get("acc_scaling", self.vel_scaling))
+        # tempo maximo para o braco chegar/parar (o % de velocidade do TMflow deixa lento)
+        self.timeout_chegada = float(self.cfg.get("timeout_chegada_s", 120.0))
 
         self.group = None
         if self.modo == "moveit":
@@ -136,7 +138,11 @@ class TMNode(object):
         if v:
             rospy.logerr("Pose '%s' fora da area de trabalho (%s); movimento recusado.", nome, "; ".join(v))
             return False
-        atual = dict(zip(self.group.get_active_joints(), self.group.get_current_joint_values()))
+        # so planeja a partir do braco PARADO (senao o ponto inicial ja esta errado)
+        parado, atual = seg.esperar_parado(self.group, None, timeout=self.timeout_chegada)
+        if not parado:
+            rospy.logerr("Braco nao parou em %.0f s; movimento ate '%s' recusado.", self.timeout_chegada, nome)
+            return False
         v = seg.violacoes(atual, self.limites)
         if v:
             rospy.logerr("Braco esta fora da area de trabalho (%s); leve-o para dentro pelo TMflow.",
@@ -166,10 +172,17 @@ class TMNode(object):
             rospy.logerr("Trajetoria ate '%s' sai da area de trabalho (%s); recusada.", nome, v[0])
             return False
         ok = self.group.execute(traj, wait=True)
-        self.group.stop()
         if not ok:
+            self.group.stop()
             rospy.logerr("MoveIt! falhou ao executar ate '%s'", nome)
-        return ok
+            return False
+        # o execute() do driver retorna antes do braco chegar: espera a CHEGADA real
+        chegou, atual = seg.esperar_parado(self.group, alvo, timeout=self.timeout_chegada)
+        if not chegou:
+            rospy.logerr("Braco nao chegou em '%s' em %.0f s.", nome, self.timeout_chegada)
+            return False
+        rospy.loginfo("Chegou em '%s'.", nome)
+        return True
 
     def _set_io(self, estado):
         g = self.cfg["gripper"]

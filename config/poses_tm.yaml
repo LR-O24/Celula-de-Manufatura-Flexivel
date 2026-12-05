@@ -10,6 +10,9 @@ planning_time: 10.0
 #        cada ponto conferido na area de trabalho e na colisao do MoveIt)
 # ompl = planejador por amostragem do MoveIt (pode fazer "zigue-zague")
 modo_movimento: ptp
+# tempo maximo (s) para o braco CHEGAR e parar em cada pose (o driver do TM conclui o
+# movimento antes do braco chegar; o tm_node confere as juntas reais)
+timeout_chegada_s: 120.0
 
 # AREA DE TRABALHO (graus). Aplicada pelo tm_node, testar_pose.py e gravar_pose.py:
 # a pose de destino, a posicao atual e TODOS os pontos da trajetoria precisam ficar

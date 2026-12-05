@@ -109,6 +109,53 @@ def em_home(atual, home, tol=math.radians(2.0)):
     return all(abs(float(atual[j]) - float(home[j])) < tol for j in home)
 
 
+# --------------------------------------------- esperar o braco chegar/parar
+# O driver do TM conclui a action de trajetoria quando ENVIA os pontos ao
+# controlador, nao quando o braco CHEGA (e com o % de velocidade do TMflow o braco
+# real e bem mais lento). Planejar o proximo movimento antes disso faz o MoveIt
+# recusar: "start point deviates from current robot state".
+TOL_CHEGADA_RAD = math.radians(0.5)
+LIMIAR_PARADO_RAD = math.radians(0.05)   # variacao maxima entre leituras (0.1 s) para "parado"
+
+
+class Acompanhamento(object):
+    """Logica pura de 'chegou e parou' (testavel sem ROS): alimente com leituras."""
+
+    def __init__(self, alvo=None, tol=TOL_CHEGADA_RAD, estavel_s=0.5):
+        self.alvo, self.tol, self.estavel_s = alvo, tol, estavel_s
+        self.anterior, self.t_estavel = None, None
+
+    def atualizar(self, atual, t):
+        parado = (self.anterior is not None and
+                  max(abs(float(atual[j]) - float(self.anterior[j])) for j in atual) < LIMIAR_PARADO_RAD)
+        chegou = self.alvo is None or max(abs(float(atual[j]) - float(self.alvo[j]))
+                                          for j in self.alvo) < self.tol
+        self.anterior = dict(atual)
+        if parado and chegou:
+            if self.t_estavel is None:
+                self.t_estavel = t
+            return t - self.t_estavel >= self.estavel_s
+        self.t_estavel = None
+        return False
+
+
+def esperar_parado(grupo, alvo=None, timeout=120.0, tol=TOL_CHEGADA_RAD):
+    """Bloqueia ate o braco estar PARADO (e, se 'alvo', dentro de tol do alvo).
+    Retorna (ok, leitura_atual)."""
+    import time
+    import rospy
+    nomes = grupo.get_active_joints()
+    acomp = Acompanhamento(alvo, tol)
+    fim = time.time() + timeout
+    atual = None
+    while time.time() < fim and not rospy.is_shutdown():
+        atual = dict(zip(nomes, grupo.get_current_joint_values()))
+        if acomp.atualizar(atual, time.time()):
+            return True, atual
+        rospy.sleep(0.1)
+    return False, atual
+
+
 # ------------------------------------------------------------ movimento PTP
 # Interpolacao LINEAR das juntas entre a pose atual e o destino (como o PTP do
 # TMflow): caminho suave e previsivel, sem o "zigue-zague" do planejador por

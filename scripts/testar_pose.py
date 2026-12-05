@@ -85,7 +85,11 @@ def main():
     grupo.set_max_acceleration_scaling_factor(vel)
     grupo.set_planning_time(10.0)
 
-    atual = dict(zip(grupo.get_active_joints(), grupo.get_current_joint_values()))
+    print("Aguardando o braco estar parado...")
+    parado, atual = seg.esperar_parado(grupo, None, timeout=60.0)
+    if not parado:
+        print("ERRO: o braco nao parou em 60 s (ainda executando um movimento anterior?).")
+        sys.exit(1)
     if all(abs(x) < 1e-6 for x in atual.values()):
         print("ERRO: o MoveIt le o braco todo zerado: o driver nao esta conectado ao Ethernet Slave.")
         sys.exit(1)
@@ -140,9 +144,19 @@ def main():
         print("Cancelado; nada foi movido.")
         return
     ok = grupo.execute(traj, wait=True)
-    grupo.stop()
     grupo.clear_path_constraints()
-    print("Movimento concluido." if ok else "FALHA na execucao (o Listen_task esta rodando? is_sct_connected?).")
+    if not ok:
+        grupo.stop()
+        print("FALHA na execucao (o Listen_task esta rodando? is_sct_connected?).")
+        sys.exit(1)
+    # o driver do TM conclui a execucao antes do braco chegar: confere as juntas reais
+    print("Trajetoria enviada; aguardando o braco chegar em '%s'..." % nome)
+    chegou, atual = seg.esperar_parado(grupo, alvo, timeout=120.0)
+    if chegou:
+        print("Movimento concluido: braco parado em '%s'." % nome)
+    else:
+        print("ATENCAO: o braco NAO chegou em '%s' em 120 s." % nome)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

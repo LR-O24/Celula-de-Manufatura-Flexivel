@@ -157,6 +157,29 @@ class TestAreaDeTrabalhoTM(unittest.TestCase):
             for pose in self.seg.poses_do_roteiro(lado):
                 self.assertIn(pose, self.gravadas, pose)
 
+    def test_acompanhamento_espera_chegar_e_parar(self):
+        """Caso do log: o driver 'concluiu' mas o J1 ainda girava (0.61 -> 0.54 -> ... -> 0.04)."""
+        alvo = {"j1": 0.04189}
+        a = self.seg.Acompanhamento(alvo, estavel_s=0.5)
+        t, q = 0.0, 0.61317
+        concluiu_em = None
+        while t < 30.0:
+            if a.atualizar({"j1": q}, t) and concluiu_em is None:
+                concluiu_em = (t, q)
+            q = max(alvo["j1"], q - 0.07 * 0.1)   # ~4 graus/s ate o alvo
+            t += 0.1
+        self.assertIsNotNone(concluiu_em)
+        t_fim, q_fim = concluiu_em
+        self.assertLess(abs(q_fim - alvo["j1"]), math.radians(0.5))   # so conclui NO alvo
+        self.assertGreater(t_fim, 8.0)                                 # ...e depois de parar
+
+    def test_acompanhamento_nao_conclui_parado_fora_do_alvo(self):
+        a = self.seg.Acompanhamento({"j1": 0.0}, estavel_s=0.5)
+        self.assertFalse(any(a.atualizar({"j1": 0.3}, 0.1 * i) for i in range(50)))
+        # sem alvo: basta estar parado por 0.5 s
+        b = self.seg.Acompanhamento(None, estavel_s=0.5)
+        self.assertTrue(any(b.atualizar({"j1": 0.3}, 0.1 * i) for i in range(10)))
+
     def test_em_home(self):
         home = self.gravadas["home"]
         quase = dict((j, v + math.radians(1.0)) for j, v in home.items())
