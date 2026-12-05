@@ -208,6 +208,63 @@ Análise para a apresentação: `python scripts/analisar_log.py ~/celula_logs/ex
 tabela de tempos de ciclo e `tempos_ciclo.png`. A coluna `paralelismo` mostra os segundos em que o TM trabalhou com
 o Pioneer já liberado.
 
+## Resultados: bateria 1 (05/12/2026)
+
+Execução completa no hardware real (Pioneer 3DX + TM5X-900 + Maestro). Arquivos:
+[`resultados/execucao_celula_bateria1.csv`](resultados/execucao_celula_bateria1.csv) (log bruto) e
+[`resultados/tempos_ciclo_bateria1.png`](resultados/tempos_ciclo_bateria1.png) (gerado por `analisar_log.py --plot`).
+
+![Tempos de ciclo por missão](resultados/tempos_ciclo_bateria1.png)
+
+**4 de 4 missões concluídas, 0 falhas, 559,9 s no total** (≈ 140 s por peça). Partida validada: Pioneer a 3,3 cm e
+−0,5° de C4, braço em `home`.
+
+| Missão | Peça → mesa | Coleta | Ida à coleta | Volta a C4 | Validação | Handshake até liberar | Ciclo do Pioneer | Braço total | Braço em paralelo |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | P1 → esquerda | C1 | 48,9 s | 53,8 s | 21,5 s | 24,3 s | 151,9 s | 48,9 s | 24,6 s |
+| 1 | P1 → esquerda | C3 | 31,5 s | 27,7 s | 15,7 s | 24,3 s | 102,5 s | 49,8 s | 25,5 s |
+| 2 | P2 → direita | C1 | 38,2 s | 41,2 s | 40,3 s | 24,1 s | 147,0 s | 69,6 s | 45,5 s |
+| 3 | P3 → esquerda | C2 | 45,3 s | 53,6 s | 7,1 s | 24,6 s | 133,9 s | 48,9 s | 24,4 s |
+| **média** | | | 41,0 s | 44,1 s | 21,2 s | 24,3 s | **133,8 s** | 54,3 s | **30,0 s** |
+
+**Evidências dos requisitos:**
+
+- **Ordenação por prioridade:** arquivo `P3@C2, P1@C1, P2@C1, P1@C3` → fila executada `P1@C1, P1@C3, P2@C1, P3@C2`.
+- **Limites dinâmicos de velocidade** (máximo medido na odometria × limite configurado):
+
+  | Trecho | Limite | Máximo medido |
+  |---|---|---|
+  | coleta (todas) | 0,35 m/s | 0,351–0,358 m/s |
+  | entrega P1 (m0 / m1) | 0,50 m/s | 0,503 / 0,464 m/s |
+  | entrega P2 | 0,30 m/s | 0,303 m/s |
+  | entrega P3 | 0,40 m/s | 0,404 m/s |
+
+  O excedente máximo é de 2,3%, dentro do ruído da odometria e da aceleração do DWA.
+- **Validação de pose em C4 (< 5 cm e < 3°):** 3 das 4 chegadas precisaram de correção fina. Exemplos: m0 foi de
+  11,9 cm / 3,5° para 3,4 cm / −2,9° com 1 correção; m1 foi de 3,6 cm / −4,1° para 0,8 cm / −0,1°; m3 chegou direto em
+  4,7 cm / 1,2°. Em todas, o braço só foi acionado depois do `VALIDA_POSE ok`.
+- **Handshake concorrente:** o Pioneer é liberado em `PICK_CLEAR` (peça erguida) e o braço termina o depósito com o
+  robô já a caminho da próxima coleta. Em média, foram **30 s de braço trabalhando em paralelo por missão**. A
+  coluna `espera_tm` ficou vazia: o braço sempre terminou e voltou para `home` antes de o Pioneer retornar a C4.
+
+**Análise dos tempos:**
+
+- **Navegação domina o ciclo** (≈ 85 s de 134 s). C3 (−1,7; 0) é a coleta mais próxima de C4 e dá o ciclo mais curto
+  (102 s). C1 e C2 ficam na sala direita (~4 m de C4).
+- **Handshake até liberar ≈ 24 s, constante:** `home → pre_pick → pick → pre_pick` com o TMflow a 5% de velocidade.
+  É o principal ganho possível no posto C4: subir o % de velocidade do TMflow reduz direto o ciclo do Pioneer.
+- **P2 (direita) ocupa o braço 20 s a mais** (69,6 × ~49 s), porque `pre_place_direita → home` é um movimento extra. Na
+  esquerda, a `pre_place` coincide com a `home`. Mesmo assim, o tempo fica escondido pela concorrência.
+- **Validação de 40 s em m2:** foram 2 correções. Cada correção diferencial gira até ~70° para andar só 5 cm
+  (gira → anda → gira), o que custa tempo para erros pequenos.
+
+**Observações para as próximas baterias:**
+
+- Em m2, o `VALIDA_POSE ok` saiu com **covariância do AMCL = 0,737 m²**, contra ~0,008 nas demais. A estimativa de pose
+  estava muito incerta naquele instante, então o "ok" de 1,2 cm é menos confiável. Melhoria possível: exigir uma
+  covariância máxima para aceitar a validação.
+- Para erros pequenos e laterais, uma correção só em ré/avanço + yaw evitaria os giros grandes.
+
 ## Instalação
 
 **Notebooks (Melodic ou Noetic):**
@@ -333,4 +390,5 @@ scripts/ordenacao.py             leitura, validação e ordenação do plano
 scripts/celula_util.py           geometria da validação de pose + log CSV + tempos de ciclo
 scripts/analisar_log.py          análise dos tempos de ciclo
 test/test_offline.py             testes sem ROS
+resultados/                      CSV e gráfico de tempos de ciclo das baterias reais
 ```
