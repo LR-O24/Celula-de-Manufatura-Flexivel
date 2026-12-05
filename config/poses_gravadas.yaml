@@ -23,7 +23,7 @@ poses:
     wrist_2_joint: 1.56835
     wrist_3_joint: 0.27978
   place_esquerda:
-    shoulder_1_joint: 1.57115
+    shoulder_1_joint: 1.57   # ensinada em 1.57115 (90.02 graus); ajustada para 89.95 (limite J1 = 90)
     shoulder_2_joint: 0.65031
     elbow_joint: 1.66033
     wrist_1_joint: -0.69953

@@ -247,6 +247,13 @@ As poses vão para [`config/poses_gravadas.yaml`](config/poses_gravadas.yaml), c
 cada junta. `pick` e `pre_pick` devem ser gravadas com o Pioneer parado em C4 e uma peça em cima. `pre_place_esquerda`
 e `pre_place_direita` são opcionais (aproximação das mesas). Gravar de novo um nome substitui a pose anterior.
 
+**Área de trabalho do braço.** Em [`config/poses_tm.yaml`](config/poses_tm.yaml), `limites_juntas_graus` limita **J1
+a [−90°, 90°]**: o braço só trabalha no semicírculo da frente e nunca gira na direção dos monitores da bancada. O limite
+vale em três camadas: pose de destino recusada se estiver fora, MoveIt planejando com restrição de caminho (não pode
+"dar a volta por trás") e cada ponto da trajetória conferido antes de executar. O `gravar_pose.py` também se recusa a
+gravar fora da faixa, e o `tm_node` e o `testar_pose.py` não movem o braço se ele já estiver fora: nesse caso, leve-o
+para dentro pelo TMflow.
+
 **Primeiro movimento pelo ROS, uma pose por vez.** Com o `Listen_task` em Play (`is_sct_connected: True`):
 ```bash
 rosrun celula_integrada testar_pose.py home          # planeja, mostra no RViz e pergunta antes de mover

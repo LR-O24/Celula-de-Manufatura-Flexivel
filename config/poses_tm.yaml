@@ -5,7 +5,15 @@
 grupo_moveit: "tmr_arm"
 vel_scaling: 0.2
 acc_scaling: 0.2
-planning_time: 5.0
+planning_time: 10.0
+
+# AREA DE TRABALHO (graus). Aplicada pelo tm_node, testar_pose.py e gravar_pose.py:
+# a pose de destino, a posicao atual e TODOS os pontos da trajetoria precisam ficar
+# dentro da faixa (o MoveIt planeja com restricao de caminho).
+# J1 em [-90, 90]: o braco trabalha so no semicirculo da frente e nunca gira na
+# direcao dos monitores da bancada.
+limites_juntas_graus:
+  shoulder_1_joint: [-90, 90]
 poses:
   home:               [0.0, -0.3, 1.2, -0.9, 1.57, 0.0]
   pre_pick:           [0.5, -0.2, 1.0, -0.8, 1.57, 0.0]   # ~15 cm acima da peca no Pioneer

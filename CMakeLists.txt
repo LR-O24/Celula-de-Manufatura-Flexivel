@@ -19,6 +19,7 @@ install(PROGRAMS
   scripts/verificar_locais.py
   scripts/gravar_pose.py
   scripts/testar_pose.py
+  scripts/tm_seguranca.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
 install(DIRECTORY launch config maps rviz env

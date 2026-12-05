@@ -21,6 +21,9 @@ import rospy
 import yaml
 from sensor_msgs.msg import JointState
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tm_seguranca as seg  # noqa: E402
+
 JUNTAS_TM = ["shoulder_1_joint", "shoulder_2_joint", "elbow_joint",
              "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"]
 NOMES_ESPERADOS = ["home", "pre_pick", "pick", "pre_place_esquerda", "place_esquerda",
@@ -56,6 +59,15 @@ def arquivo_padrao():
     return os.path.join(base, "config", "poses_gravadas.yaml")
 
 
+def carregar_limites(caminho_poses):
+    """Area de trabalho de config/poses_tm.yaml (mesma pasta do arquivo de poses)."""
+    cfg = os.path.join(os.path.dirname(os.path.abspath(caminho_poses)), "poses_tm.yaml")
+    if not os.path.exists(cfg):
+        return {}
+    with open(cfg) as f:
+        return seg.limites_rad(yaml.safe_load(f) or {})
+
+
 def carregar(caminho):
     if not os.path.exists(caminho):
         return {}
@@ -71,16 +83,28 @@ def salvar(caminho, poses):
         yaml.safe_dump({"poses": poses}, f, default_flow_style=False)
 
 
-def listar(poses):
+def invalida(pose, limites):
+    """Motivo pelo qual a pose nao sera usada pelo tm_node, ou ''."""
+    if all(abs(v) < 1e-6 for v in pose.values()):
+        return "zerada"
+    v = seg.violacoes(pose, limites)
+    return ("fora da area de trabalho: " + "; ".join(v)) if v else ""
+
+
+def listar(poses, limites=None):
+    limites = limites or {}
     if not poses:
         print("Nenhuma pose gravada ainda.")
     for nome in sorted(poses):
         vals = [poses[nome][j] for j in JUNTAS_TM if j in poses[nome]]
         graus = ["%7.2f" % math.degrees(v) for v in vals]
-        aviso = "   <- INVALIDA (zerada): grave de novo" if all(abs(v) < 1e-6 for v in vals) else ""
+        motivo = invalida(poses[nome], limites)
+        aviso = ("   <- INVALIDA (%s): grave de novo" % motivo) if motivo else ""
         print("%-20s J1..J6 (graus) = [%s]%s" % (nome, ", ".join(graus), aviso))
-    faltam = [n for n in OBRIGATORIAS
-              if n not in poses or all(abs(v) < 1e-6 for v in poses[n].values())]
+    if limites:
+        print("\nArea de trabalho: %s" % ", ".join(
+            "%s [%.0f°, %.0f°]" % (j, math.degrees(a), math.degrees(b)) for j, (a, b) in sorted(limites.items())))
+    faltam = [n for n in OBRIGATORIAS if n not in poses or invalida(poses[n], limites)]
     print("\nFaltam (obrigatorias): %s" % (", ".join(faltam) if faltam else "nenhuma"))
 
 
@@ -92,11 +116,12 @@ def main():
         caminho = args[i + 1]
         del args[i:i + 2]
     poses = carregar(caminho)
+    limites = carregar_limites(caminho)
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return
     if args[0] == "--listar":
-        listar(poses)
+        listar(poses, limites)
         return
 
     nome = args[0]
@@ -123,12 +148,18 @@ def main():
         print("ERRO: as 6 juntas vieram exatamente 0.0. O tm_driver publica zeros enquanto nao "
               "recebe dados do braco; pose NAO gravada.\n" + DICA_CONEXAO)
         sys.exit(1)
-    poses[nome] = dict((j, round(float(lidas[j]), 5)) for j in JUNTAS_TM)
+    nova = dict((j, round(float(lidas[j]), 5)) for j in JUNTAS_TM)
+    v = seg.violacoes(nova, limites)
+    if v:
+        print("ERRO: o braco esta FORA da area de trabalho (%s); pose NAO gravada.\n"
+              "Reposicione dentro da faixa (config/poses_tm.yaml, limites_juntas_graus)." % "; ".join(v))
+        sys.exit(1)
+    poses[nome] = nova
     salvar(caminho, poses)
     print("Pose '%s' gravada em %s" % (nome, caminho))
     print("J1..J6 (graus): [%s]" % ", ".join("%.2f" % math.degrees(poses[nome][j]) for j in JUNTAS_TM))
     print("Confira com os angulos mostrados no TMflow.\n")
-    listar(poses)
+    listar(poses, limites)
 
 
 if __name__ == "__main__":

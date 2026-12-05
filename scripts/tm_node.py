@@ -21,6 +21,9 @@ import yaml
 from celula_integrada.msg import (TransferPieceAction, TransferPieceFeedback,
                                   TransferPieceResult)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tm_seguranca as seg  # noqa: E402
+
 
 class Preemptado(Exception):
     pass
@@ -42,6 +45,16 @@ class TMNode(object):
                 del grav[nome]
             self.poses.update(grav)                          # {junta: rad} ensinadas no braco
             self.gravadas = set(grav)
+        # Area de trabalho (ex.: J1 entre -90 e 90 graus): poses fora dela sao descartadas.
+        self.limites = seg.limites_rad(self.cfg)
+        rospy.loginfo("Area de trabalho: %s", self.limites or "sem limites")
+        for nome in sorted(self.gravadas):
+            v = seg.violacoes(self.poses[nome], self.limites)
+            if v:
+                rospy.logerr("Pose '%s' FORA da area de trabalho (%s): sera IGNORADA.",
+                             nome, "; ".join(v))
+                self.gravadas.discard(nome)
+                del self.poses[nome]
         # No braco real, so move para poses ENSINADAS (gravar_pose.py), nunca placeholders.
         self.exigir_gravadas = bool(rospy.get_param("~exigir_poses_gravadas", True))
         rospy.loginfo("Poses gravadas: %s", sorted(self.gravadas) or "nenhuma")
@@ -57,7 +70,10 @@ class TMNode(object):
             self.group = moveit_commander.MoveGroupCommander(nome_grupo)
             self.group.set_max_velocity_scaling_factor(self.cfg.get("vel_scaling", 0.2))
             self.group.set_max_acceleration_scaling_factor(self.cfg.get("acc_scaling", 0.2))
-            self.group.set_planning_time(self.cfg.get("planning_time", 5.0))
+            self.group.set_planning_time(self.cfg.get("planning_time", 10.0))
+            if self.limites:
+                # o planejador nao pode sair da area de trabalho em nenhum ponto do caminho
+                self.group.set_path_constraints(seg.restricao_caminho(self.limites))
             rospy.loginfo("MoveIt! pronto (grupo %s, frame %s, efetuador %s)", nome_grupo,
                           self.group.get_planning_frame(), self.group.get_end_effector_link())
         else:
@@ -99,12 +115,33 @@ class TMNode(object):
             return False
         alvo = self.poses[nome]
         # dict {junta: rad} (gravar_pose.py) ou lista na ordem do grupo (placeholders)
-        self.group.set_joint_value_target(dict(alvo) if isinstance(alvo, dict) else list(alvo))
-        ok = self.group.go(wait=True)
-        self.group.stop()
+        if not isinstance(alvo, dict):
+            alvo = dict(zip(self.group.get_active_joints(), alvo))
+        v = seg.violacoes(alvo, self.limites)
+        if v:
+            rospy.logerr("Pose '%s' fora da area de trabalho (%s); movimento recusado.", nome, "; ".join(v))
+            return False
+        atual = dict(zip(self.group.get_active_joints(), self.group.get_current_joint_values()))
+        v = seg.violacoes(atual, self.limites)
+        if v:
+            rospy.logerr("Braco esta fora da area de trabalho (%s); leve-o para dentro pelo TMflow.",
+                         "; ".join(v))
+            return False
+        # planeja -> confere cada ponto -> executa (nunca executa um plano nao conferido)
+        self.group.set_joint_value_target(dict(alvo))
+        traj = seg.extrair_trajetoria(self.group.plan())
         self.group.clear_pose_targets()
+        if traj is None:
+            rospy.logerr("MoveIt! nao encontrou plano ate '%s' dentro da area de trabalho", nome)
+            return False
+        v = seg.checar_trajetoria(traj, self.limites)
+        if v:
+            rospy.logerr("Trajetoria ate '%s' sai da area de trabalho (%s); recusada.", nome, v[0])
+            return False
+        ok = self.group.execute(traj, wait=True)
+        self.group.stop()
         if not ok:
-            rospy.logerr("MoveIt! falhou ao planejar/executar ate '%s'", nome)
+            rospy.logerr("MoveIt! falhou ao executar ate '%s'", nome)
         return ok
 
     def _set_io(self, estado):

@@ -61,6 +61,51 @@ class TestOrdenacao(unittest.TestCase):
             self.assertGreaterEqual(folga, FOLGA_MIN, "%s: folga de %.2f m < %.2f m" % (nome, folga, FOLGA_MIN))
 
 
+class TestAreaDeTrabalhoTM(unittest.TestCase):
+    """Limite de J1 em [-90, 90] graus (config/poses_tm.yaml)."""
+
+    def setUp(self):
+        import yaml
+        import tm_seguranca
+        self.seg = tm_seguranca
+        cfg_dir = os.path.join(AQUI, "..", "config")
+        with open(os.path.join(cfg_dir, "poses_tm.yaml")) as f:
+            self.limites = tm_seguranca.limites_rad(yaml.safe_load(f))
+        with open(os.path.join(cfg_dir, "poses_gravadas.yaml")) as f:
+            self.gravadas = (yaml.safe_load(f) or {}).get("poses") or {}
+
+    def test_limite_j1_configurado(self):
+        lo, hi = self.limites["shoulder_1_joint"]
+        self.assertAlmostEqual(math.degrees(lo), -90)
+        self.assertAlmostEqual(math.degrees(hi), 90)
+
+    def test_poses_gravadas_dentro_da_area(self):
+        for nome, pose in self.gravadas.items():
+            self.assertEqual(self.seg.violacoes(pose, self.limites), [], nome)
+
+    def test_violacoes_bordas(self):
+        lim = self.limites
+        self.assertEqual(self.seg.violacoes({"shoulder_1_joint": math.radians(89.99)}, lim), [])
+        self.assertEqual(self.seg.violacoes({"shoulder_1_joint": math.radians(-90)}, lim), [])
+        self.assertEqual(len(self.seg.violacoes({"shoulder_1_joint": math.radians(90.02)}, lim)), 1)
+        self.assertEqual(len(self.seg.violacoes({"shoulder_1_joint": math.radians(-135)}, lim)), 1)
+        self.assertEqual(self.seg.violacoes({"elbow_joint": 3.0}, lim), [])   # junta sem limite
+
+    def test_trajetoria_que_passa_por_tras_e_recusada(self):
+        nomes = ["shoulder_1_joint", "elbow_joint"]
+        # de -72 graus ate +90 dando a volta por -180 (passando pelos monitores)
+        ruim = [[math.radians(a), 1.0] for a in (-72, -120, -180, -240, -270)]
+        boa = [[math.radians(a), 1.0] for a in (-72, -30, 0, 45, 89.9)]
+        self.assertEqual(len(self.seg.violacoes_trajetoria(nomes, ruim, self.limites)), 1)
+        self.assertEqual(self.seg.violacoes_trajetoria(nomes, boa, self.limites), [])
+
+    def test_restricao_simetrica(self):
+        lo, hi = self.limites["shoulder_1_joint"]
+        centro, meia = 0.5 * (lo + hi), 0.5 * (hi - lo)
+        self.assertAlmostEqual(centro - meia, lo)
+        self.assertAlmostEqual(centro + meia, hi)
+
+
 class TestGeometria(unittest.TestCase):
     def test_wrap(self):
         self.assertAlmostEqual(cu.wrap(3 * math.pi / 2), -math.pi / 2)
