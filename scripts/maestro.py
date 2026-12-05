@@ -94,6 +94,10 @@ class Maestro(object):
         self.tol_ang = math.radians(float(g("~tol_ang_deg", 3.0)))      # rad
         self.max_iter_corr = int(g("~max_iter_correcao", 6))
         self.n_amostras = int(g("~n_amostras_amcl", 5))
+        # Validacao em C4 so com o AMCL confiante: variancia x/y maxima (m^2). Na bateria 1
+        # o normal foi ~0.008; um "ok" saiu com 0.737. Acima do limite, mede de novo.
+        self.cov_max = float(g("~cov_max_validacao", 0.05))
+        self.max_remedicoes_cov = int(g("~max_remedicoes_cov", 5))
         self.esperar_tm_antes_c4 = bool(g("~esperar_tm_antes_c4", True))
         self.pick_timeout = float(g("~pick_timeout", 90.0))
         self.tm_tentativas = int(g("~tm_tentativas", 2))
@@ -372,7 +376,8 @@ class Maestro(object):
 
     def validar_e_corrigir(self, ctx, nome):
         alvo = self.locais[nome]
-        for it in range(self.max_iter_corr + 1):
+        it, remedicoes = 0, 0
+        while it <= self.max_iter_corr:
             if self.emergencia:
                 return False
             rospy.sleep(0.5)    # deixa o robo assentar antes de medir
@@ -384,12 +389,26 @@ class Maestro(object):
             e, dth, _, _ = cu.erro_pose(alvo, pose)
             det = "iter=%d erro_pos=%.4fm erro_ang=%.2fdeg cov=%.5f amostras_novas=%d/%d" % (
                 it, e, math.degrees(dth), cov, novas, self.n_amostras)
-            if cu.dentro_tolerancia(alvo, pose, self.tol_pos, self.tol_ang):
+            situacao = cu.avaliar_validacao(alvo, pose, cov, self.tol_pos, self.tol_ang, self.cov_max)
+            if situacao == "covariancia_alta":
+                # AMCL incerto: nao aprova nem corrige; espera o filtro convergir e mede de novo
+                remedicoes += 1
+                self.log(*ctx, estado="VALIDA_POSE", evento="covariancia_alta",
+                         detalhe="%s cov_max=%.3f remedicao=%d/%d" % (
+                             det, self.cov_max, remedicoes, self.max_remedicoes_cov))
+                if remedicoes >= self.max_remedicoes_cov:
+                    self.log(*ctx, estado="VALIDA_POSE", evento="FALHA",
+                             detalhe="covariancia do AMCL continua acima de %.3f" % self.cov_max)
+                    return False
+                rospy.sleep(1.0)
+                continue
+            if situacao == "ok":
                 self.log(*ctx, estado="VALIDA_POSE", evento="ok", detalhe=det)
                 return True
             self.log(*ctx, estado="VALIDA_POSE", evento="fora_tolerancia", detalhe=det)
             if it == self.max_iter_corr:
                 break
+            it += 1
             passos = cu.plano_correcao(alvo, pose, self.tol_pos)
             self.log(*ctx, estado="VALIDA_POSE", evento="correcao_fina",
                      detalhe=" ".join("%s:%.3f" % (k, (math.degrees(v) if k == "girar" else v))
@@ -497,7 +516,7 @@ class Maestro(object):
                  detalhe="tol_pos=%.3fm tol_ang=%.1fdeg" % (self.tol_pos, math.degrees(self.tol_ang)))
         if not self.validar_e_corrigir(ctx, "C4"):
             self.log(*ctx, estado="VALIDA_POSE", evento="FALHA",
-                     detalhe="pose fora da tolerancia; braco NAO acionado")
+                     detalhe="validacao nao aprovada (tolerancia ou covariancia); braco NAO acionado")
             return False
 
         # 5) Handshake com o TM e liberacao concorrente do Pioneer

@@ -217,6 +217,23 @@ class TestGeometria(unittest.TestCase):
         self.assertEqual(cu.mediana([3, 1, 2]), 2)
         self.assertEqual(cu.mediana([4, 1, 2, 3]), 2.5)
 
+    def test_validacao_exige_amcl_confiante(self):
+        """Casos reais da bateria 1 (alvo C4 = origem)."""
+        c4, tp, ta, cmax = (0.0, 0.0, 0.0), 0.05, math.radians(3), 0.05
+        # m2: erro 1.2 cm / -0.35 graus, mas covariancia 0.737 -> NAO aprova
+        m2 = (0.0124, 0.0, math.radians(-0.35))
+        self.assertEqual(cu.avaliar_validacao(c4, m2, 0.73736, tp, ta, cmax), "covariancia_alta")
+        # m1: 0.8 cm / -0.10 graus com covariancia 0.006 -> aprova
+        m1 = (0.0084, 0.0, math.radians(-0.10))
+        self.assertEqual(cu.avaliar_validacao(c4, m1, 0.00611, tp, ta, cmax), "ok")
+        # m0 (antes da correcao): 11.9 cm com covariancia normal -> corrige
+        m0 = (0.1191, 0.0, math.radians(3.47))
+        self.assertEqual(cu.avaliar_validacao(c4, m0, 0.00813, tp, ta, cmax), "fora_tolerancia")
+        # covariancia alta tem prioridade: nem corrige a partir de pose incerta
+        self.assertEqual(cu.avaliar_validacao(c4, m0, 0.5, tp, ta, cmax), "covariancia_alta")
+        # cov_max None desliga a verificacao
+        self.assertEqual(cu.avaliar_validacao(c4, m2, 0.73736, tp, ta, None), "ok")
+
     def test_tolerancia(self):
         alvo = (1.0, 1.0, 0.0)
         self.assertTrue(cu.dentro_tolerancia(alvo, (1.03, 0.98, math.radians(2.9)), 0.05, math.radians(3)))

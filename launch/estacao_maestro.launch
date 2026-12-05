@@ -21,6 +21,8 @@
     <param name="tol_pos" value="0.05"/>                <!-- m   (requisito: < 5 cm) -->
     <param name="tol_ang_deg" value="3.0"/>             <!-- deg (requisito: < 3 graus) -->
     <param name="max_iter_correcao" value="6"/>
+    <param name="cov_max_validacao" value="0.05"/>      <!-- m^2: AMCL acima disso -> mede de novo, nao aprova -->
+    <param name="max_remedicoes_cov" value="5"/>
     <param name="n_amostras_amcl" value="5"/>
     <param name="esperar_tm_antes_c4" value="true"/>
     <param name="pick_timeout" value="90.0"/>

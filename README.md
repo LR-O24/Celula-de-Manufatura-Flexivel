@@ -148,7 +148,9 @@ uma nova peça a C4 nem envia nova meta ao TM enquanto o braço não terminar a 
 **Validação de pose.** O `move_base` chega a C4 com tolerância grossa (12 cm / 8,6°, valores estáveis com o
 LMS291 a ~9 Hz). Em seguida o Maestro mede a pose pelo `/amcl_pose` e, se estiver fora de 5 cm / 3°, executa uma
 manobra diferencial em malha fechada pela odometria: gira para o alvo, anda (de ré se o alvo estiver atrás) e gira
-para o yaw final. Depois mede de novo. Cada iteração (erro, covariância, manobra) vai para o CSV.
+para o yaw final. Depois mede de novo. Cada iteração (erro, covariância, manobra) vai para o CSV. A medição só vale
+com o AMCL confiante: se a covariância (variância x/y) passar de `cov_max_validacao` (0,05 m²), o Maestro não aprova
+nem corrige, espera 1 s e mede de novo (até 5 vezes). Se ela não baixar, a validação falha e o braço não é acionado.
 
 ## Plano de produção
 
@@ -197,7 +199,7 @@ Colunas: `timestamp_ros, timestamp_iso, missao, peca, origem, estado, evento, de
 | `IR_COLETA` / `IR_ENTREGA` | `velocidade_max` (solicitada × aplicada), `inicio_navegacao`, `chegada` (com `vel_max_obs` e `vel_media` medidas na odometria), `timeout_navegacao`, `navegacao_falhou` |
 | `CARREGANDO` | `inicio`, `fim` |
 | `ESPERA_TM` | `inicio`, `fim` |
-| `VALIDA_POSE` | `inicio`, `fora_tolerancia`, `correcao_fina`, `ok` / `FALHA` (erro em m e graus, covariância) |
+| `VALIDA_POSE` | `inicio`, `fora_tolerancia`, `covariancia_alta`, `correcao_fina`, `ok` / `FALHA` (erro em m e graus, covariância) |
 | `HANDSHAKE` | `inicio`, `pega_iniciada`, `timeout_pega` |
 | `LIBERADO` | `pioneer_livre` |
 | `TM` | `feedback` (cada etapa), `conclusao` / `falha_tm` |
@@ -261,8 +263,9 @@ Execução completa no hardware real (Pioneer 3DX + TM5X-900 + Maestro). Arquivo
 **Observações para as próximas baterias:**
 
 - Em m2, o `VALIDA_POSE ok` saiu com **covariância do AMCL = 0,737 m²**, contra ~0,008 nas demais. A estimativa de pose
-  estava muito incerta naquele instante, então o "ok" de 1,2 cm é menos confiável. Melhoria possível: exigir uma
-  covariância máxima para aceitar a validação.
+  estava muito incerta naquele instante, então o "ok" de 1,2 cm era pouco confiável. **Corrigido depois da bateria 1:** a
+  validação agora exige covariância ≤ `cov_max_validacao` (0,05 m²). Acima disso, o Maestro não aprova nem corrige:
+  espera o AMCL convergir e mede de novo (até `max_remedicoes_cov` = 5 vezes; evento `covariancia_alta` no CSV).
 - Para erros pequenos e laterais, uma correção só em ré/avanço + yaw evitaria os giros grandes.
 
 ## Instalação

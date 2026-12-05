@@ -47,6 +47,16 @@ def dentro_tolerancia(alvo, pose, tol_pos, tol_ang):
     return e < tol_pos and abs(dth) < tol_ang
 
 
+def avaliar_validacao(alvo, pose, cov, tol_pos, tol_ang, cov_max):
+    """Resultado de uma medicao em C4: 'ok' | 'covariancia_alta' | 'fora_tolerancia'.
+
+    Com a covariancia do AMCL acima de cov_max a estimativa nao e confiavel: nem aprova
+    nem corrige (corrigir a partir de uma pose incerta pode piorar). Mede de novo."""
+    if cov_max is not None and cov > cov_max:
+        return "covariancia_alta"
+    return "ok" if dentro_tolerancia(alvo, pose, tol_pos, tol_ang) else "fora_tolerancia"
+
+
 def plano_correcao(alvo, pose, tol_pos):
     """Manobra para robo diferencial: [('girar', rad), ('andar', m), ('girar', rad)].
 
