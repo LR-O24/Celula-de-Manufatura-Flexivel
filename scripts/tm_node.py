@@ -69,6 +69,7 @@ class TMNode(object):
         # ompl: planejador por amostragem do MoveIt (pode fazer "zigue-zague")
         self.modo_movimento = str(self.cfg.get("modo_movimento", "ptp")).lower()
         self.vel_scaling = float(self.cfg.get("vel_scaling", 0.2))
+        self.acc_scaling = float(self.cfg.get("acc_scaling", self.vel_scaling))
 
         self.group = None
         if self.modo == "moveit":
@@ -144,7 +145,7 @@ class TMNode(object):
         # planeja -> confere cada ponto -> executa (nunca executa um plano nao conferido)
         traj = None
         if self.modo_movimento == "ptp":
-            traj, motivo = seg.planejar_ptp(self.group, alvo, self.limites, self.vel_scaling)
+            traj, motivo = seg.planejar_ptp(self.group, alvo, self.limites, self.vel_scaling, self.acc_scaling)
             if motivo == seg.JA_NA_POSE:
                 rospy.loginfo("Ja na pose '%s'; nada a mover.", nome)
                 return True
@@ -206,9 +207,11 @@ class TMNode(object):
             rospy.loginfo("etapa: %s", nome)
 
         def mover(nome):
+            # registra o ALVO antes de mover: se falhar no meio do caminho, o braco
+            # esta perto dele e a saida segura e pela pre-pose desse alvo
+            ultima["pose"] = nome
             if not self.ir_para(nome):
                 raise RuntimeError("falha ao ir para %s" % nome)
-            ultima["pose"] = nome
 
         # Todas as poses do roteiro (inclusive as pre-poses) sao obrigatorias.
         if goal.destino not in ("esquerda", "direita"):
@@ -241,8 +244,14 @@ class TMNode(object):
             self.server.set_preempted(res)
             return
         except Exception as e:
-            rospy.logerr("TM abortado: %s", e)
-            res.success, res.message = False, str(e)
+            rospy.logerr("TM abortado: %s. Voltando para home pela pre-pose.", e)
+            rospy.sleep(1.0)    # deixa o braco/driver assentar antes do movimento de retorno
+            em_home = self._voltar_home(ultima["pose"], goal.destino)
+            res.success = False
+            res.message = "%s; braco %s" % (e, "voltou para home" if em_home else "NAO voltou para home")
+            if not em_home:
+                rospy.logerr("O braco NAO conseguiu voltar para home: leve-o pelo TMflow ou "
+                             "com 'rosrun celula_integrada testar_pose.py home'.")
             self.server.set_aborted(res)
             return
         finally:
@@ -252,11 +261,18 @@ class TMNode(object):
         self.server.set_succeeded(res)
 
     def _voltar_home(self, ultima_pose, destino):
-        """Volta para home saindo PRIMEIRO pela pre-pose (nunca arrasta pela peca/mesa)."""
+        """Volta para home saindo PRIMEIRO pela pre-pose (nunca arrasta pela peca/mesa).
+        Tenta ate 2 vezes cada trecho. Retorna True se terminou em home."""
         saida = {"pick": "pre_pick", "place_" + destino: "pre_place_" + destino}.get(ultima_pose)
-        if saida:
-            self.ir_para(saida)
-        self.ir_para("home")
+        for alvo in ([saida] if saida else []) + ["home"]:
+            for tentativa in (1, 2):
+                if self.ir_para(alvo):
+                    break
+                rospy.logwarn("Retorno: falha ao ir para %s (tentativa %d)", alvo, tentativa)
+                rospy.sleep(1.0)
+            else:
+                return False
+        return True
 
     # ------------------------------------------------- estado para o Maestro
     def _publicar_estado(self, _evento=None):

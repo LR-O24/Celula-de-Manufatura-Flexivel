@@ -30,6 +30,7 @@
     <param name="tol_inicio_pos" value="0.30"/>          <!-- m -->
     <param name="tol_inicio_ang_deg" value="20.0"/>
     <param name="exigir_braco_home" value="true"/>        <!-- le /tm_node/estado -->
+    <param name="abortar_se_tm_falhar" value="true"/>     <!-- falha do braco: para tudo com o Pioneer em C4 -->
   </node>
 
   <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz"

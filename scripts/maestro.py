@@ -103,6 +103,10 @@ class Maestro(object):
         self.tol_inicio_pos = float(g("~tol_inicio_pos", 0.30))                    # m
         self.tol_inicio_ang = math.radians(float(g("~tol_inicio_ang_deg", 20.0)))  # rad
         self.exigir_braco_home = bool(g("~exigir_braco_home", True))
+        # Falha do braco: para a bateria com o Pioneer em C4 (nao manda o robo embora
+        # com o braco em pose incerta)
+        self.abortar_se_tm_falhar = bool(g("~abortar_se_tm_falhar", True))
+        self.abortar = None
         self.estado_tm = None
         self.dwa_ns = g("~dwa_ns", "/move_base/DWAPlannerROS")
         self.v_ang_corr = float(g("~vel_ang_correcao", 0.3))
@@ -382,8 +386,20 @@ class Maestro(object):
                 self.tm_livre.wait(10.0)
                 continue
             if self.tm_falhou:
+                # o tm_node tenta voltar para home pela pre-pose ao falhar; so repete com o
+                # braco confirmado em HOME, senao a bateria e abortada (braco em pose incerta)
+                self.tm_livre.wait(10.0)
+                fim = time.time() + 5.0
+                while time.time() < fim and self.estado_tm != "HOME" and not rospy.is_shutdown():
+                    rospy.sleep(0.2)
+                if self.exigir_braco_home and self.estado_tm != "HOME":
+                    self.log(*ctx, estado="HANDSHAKE", evento="braco_fora_de_home",
+                             detalhe="estado_braco=%s; sem nova tentativa" % self.estado_tm)
+                    break
                 continue
             return True
+        if self.abortar_se_tm_falhar:
+            self.abortar = "braco falhou na missao %s (%s)" % (ctx[0], ctx[1])
         return False
 
     # --------------------------------------------------------------- missao
@@ -503,6 +519,11 @@ class Maestro(object):
                 ok = False
             resultado["ok" if ok else "falha"] += 1
             self.log(i, m["peca"], m["origem"], "MISSAO", "fim" if ok else "FALHA")
+            if self.abortar:
+                self.log("-", "-", "-", "BATERIA", "ABORTADA",
+                         "%s; Pioneer parado em C4. Confira o terminal do tm_node." % self.abortar)
+                resultado["abortada"] = self.abortar
+                break
         self.esperar_tm_livre(("-", "-", "-"), "fim_da_bateria")
         self.set_vel(self.vel_padrao)
         if self.local_final and not rospy.is_shutdown():

@@ -32,6 +32,16 @@
     <arg name="sim" value="true"/>
   </include>
 
+  <!-- O % de velocidade do TMflow (ex.: 5%) deixa o braco real mais lento que a
+       trajetoria planejada; com a monitoracao de duracao padrao (1.2x) o MoveIt
+       abortava o movimento no meio ("falha ao ir para pick"). Declarados DEPOIS do
+       include para sobrescrever os valores do pacote do fabricante. -->
+  <group if="$(eval modo == 'moveit')">
+    <param name="/move_group/trajectory_execution/execution_duration_monitoring" value="false"/>
+    <param name="/move_group/trajectory_execution/allowed_execution_duration_scaling" value="10.0"/>
+    <param name="/move_group/trajectory_execution/allowed_goal_duration_margin" value="5.0"/>
+  </group>
+
   <node if="$(arg tm_node)" pkg="celula_integrada" type="tm_node.py" name="tm_node" output="screen">
     <param name="poses" value="$(find celula_integrada)/config/poses_tm.yaml"/>
     <!-- poses ensinadas com: rosrun celula_integrada gravar_pose.py <nome> -->

@@ -132,7 +132,7 @@ def ja_na_pose(atual, alvo, nomes, tol=TOL_JA_NA_POSE_RAD):
     return max(abs(float(alvo[j]) - float(atual[j])) for j in nomes) < tol
 
 
-def planejar_ptp(grupo, alvo, limites, vel_scaling):
+def planejar_ptp(grupo, alvo, limites, vel_scaling, acc_scaling=None):
     """Trajetoria PTP conferida (limites + colisao do MoveIt) e temporizada.
 
     Retorna (RobotTrajectory, '') ou (None, motivo). motivo == JA_NA_POSE quando nao ha
@@ -172,8 +172,14 @@ def planejar_ptp(grupo, alvo, limites, vel_scaling):
         p = JointTrajectoryPoint()
         p.positions = list(pos)
         traj.joint_trajectory.points.append(p)
-    # velocidades/aceleracoes e tempos respeitando os limites do robo (x vel_scaling)
-    traj = grupo.retime_trajectory(grupo.get_current_state(), traj, vel_scaling)
+    # velocidades/aceleracoes e tempos respeitando os limites do robo, escalados.
+    # A aceleracao TAMBEM precisa ser limitada: sem isso a trajetoria fica mais
+    # agressiva do que o braco consegue seguir e o MoveIt aborta a execucao.
+    acc = vel_scaling if acc_scaling is None else acc_scaling
+    try:
+        traj = grupo.retime_trajectory(grupo.get_current_state(), traj, vel_scaling, acc)
+    except TypeError:   # moveit_commander antigo: so aceita o fator de velocidade
+        traj = grupo.retime_trajectory(grupo.get_current_state(), traj, vel_scaling)
     if not traj.joint_trajectory.points:
         return None, "falha ao temporizar a trajetoria"
     return traj, ""
