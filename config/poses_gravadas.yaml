@@ -1,3 +1,38 @@
 # Gerado por scripts/gravar_pose.py: angulos em RADIANOS, por nome de junta.
 # Para gravar/regravar uma pose: rosrun celula_integrada gravar_pose.py <nome>
-poses: {}
+poses:
+  home:
+    shoulder_1_joint: 1.55858
+    shoulder_2_joint: 0.04276
+    elbow_joint: 1.50762
+    wrist_1_joint: 0.07767
+    wrist_2_joint: 1.56835
+    wrist_3_joint: 0.27978
+  pre_pick:
+    shoulder_1_joint: 0.04189
+    shoulder_2_joint: 0.04276
+    elbow_joint: 1.50779
+    wrist_1_joint: 0.07749
+    wrist_2_joint: 1.56835
+    wrist_3_joint: 0.27978
+  pick:
+    shoulder_1_joint: 0.04171
+    shoulder_2_joint: 0.79901
+    elbow_joint: 1.42367
+    wrist_1_joint: -0.5962
+    wrist_2_joint: 1.56835
+    wrist_3_joint: 0.27978
+  place_esquerda:
+    shoulder_1_joint: 1.57115
+    shoulder_2_joint: 0.65031
+    elbow_joint: 1.66033
+    wrist_1_joint: -0.69953
+    wrist_2_joint: 1.56853
+    wrist_3_joint: 0.2796
+  place_direita:
+    shoulder_1_joint: -1.2624
+    shoulder_2_joint: 0.84264
+    elbow_joint: 1.13411
+    wrist_1_joint: -0.34819
+    wrist_2_joint: 1.56853
+    wrist_3_joint: 0.2796
