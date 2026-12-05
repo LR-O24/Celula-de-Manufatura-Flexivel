@@ -25,6 +25,11 @@
     <param name="evento_liberacao" value="$(arg evento_liberacao)"/>
     <param name="local_final" value=""/>               <!-- ex.: C1 para estacionar ao fim -->
     <param name="dwa_ns" value="/move_base/DWAPlannerROS"/>
+    <!-- Partida: Pioneer em C4 (origem) e braco em home; o Pioneer so anda com o braco em home -->
+    <param name="exigir_inicio_em_c4" value="true"/>
+    <param name="tol_inicio_pos" value="0.30"/>          <!-- m -->
+    <param name="tol_inicio_ang_deg" value="20.0"/>
+    <param name="exigir_braco_home" value="true"/>        <!-- le /tm_node/estado -->
   </node>
 
   <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz"

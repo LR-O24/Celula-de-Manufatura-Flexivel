@@ -79,6 +79,36 @@ def checar_trajetoria(traj, limites):
     return violacoes_trajetoria(jt.joint_names, [p.positions for p in jt.points], limites)
 
 
+# ------------------------------------------------------- roteiro do braco
+def roteiro_transferencia(destino):
+    """Sequencia do braco para retirar a peca do Pioneer (C4) e depositar na mesa.
+
+    Sempre passa pelas pre-poses (movimento fluido e seguro):
+      home -> pre_pick -> pick -> pre_pick -> pre_place_X -> place_X -> pre_place_X -> home
+    Itens: ('etapa', nome_feedback) | ('garra', 'abrir'|'fechar') | ('mover', pose)."""
+    pre_place, place = "pre_place_" + destino, "place_" + destino
+    return [
+        ("etapa", "IR_PRE_PICK"), ("garra", "abrir"),
+        ("mover", "pre_pick"), ("mover", "pick"),
+        ("etapa", "PICK_STARTED"), ("garra", "fechar"),     # inicio da pega
+        ("mover", "pre_pick"),
+        ("etapa", "PICK_CLEAR"),                            # braco fora do Pioneer: libera
+        ("etapa", "IR_PLACE"), ("mover", pre_place), ("mover", place),
+        ("etapa", "PLACING"), ("garra", "abrir"),
+        ("mover", pre_place),
+        ("etapa", "HOME"), ("mover", "home"),               # fim do ciclo: descanso
+    ]
+
+
+def poses_do_roteiro(destino):
+    return sorted(set(v for k, v in roteiro_transferencia(destino) if k == "mover"))
+
+
+def em_home(atual, home, tol=math.radians(2.0)):
+    """Braco parado na pose 'home' (todas as juntas dentro de tol)?"""
+    return all(abs(float(atual[j]) - float(home[j])) < tol for j in home)
+
+
 # ------------------------------------------------------------ movimento PTP
 # Interpolacao LINEAR das juntas entre a pose atual e o destino (como o PTP do
 # TMflow): caminho suave e previsivel, sem o "zigue-zague" do planejador por

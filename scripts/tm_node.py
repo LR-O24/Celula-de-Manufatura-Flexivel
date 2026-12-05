@@ -8,8 +8,10 @@ Modos (~modo):
   simulado : sem MoveIt nem braco; cada etapa so espera ~tempo_etapa segundos.
              Serve para testar Maestro + Pioneer quando o TM nao esta disponivel.
 
-Sequencia (feedback 'etapa'):
-  IR_PRE_PICK -> PICK_STARTED -> PICK_CLEAR -> IR_PLACE -> PLACING -> HOME
+Roteiro (sempre pelas pre-poses; todas obrigatorias):
+  home -> pre_pick -> pick -> pre_pick -> pre_place_X -> place_X -> pre_place_X -> home
+Feedback 'etapa': IR_PRE_PICK -> PICK_STARTED -> PICK_CLEAR -> IR_PLACE -> PLACING -> HOME
+Publica ~estado (std_msgs/String, latched, 2 Hz): HOME | OCUPADO | FORA_DE_HOME.
 """
 import os
 import sys
@@ -17,6 +19,7 @@ import sys
 import actionlib
 import rospy
 import yaml
+from std_msgs.msg import String
 
 from celula_integrada.msg import (TransferPieceAction, TransferPieceFeedback,
                                   TransferPieceResult)
@@ -96,11 +99,16 @@ class TMNode(object):
         else:
             rospy.logwarn("Gripper SIMULADO (apenas log).")
 
+        self.ocupado = False
+        self.estado_pub = rospy.Publisher("~estado", String, queue_size=1, latch=True)
+
         self.server = actionlib.SimpleActionServer(
             "transfer_piece", TransferPieceAction, self.execute, auto_start=False)
         self.server.start()
         if self.group is not None and rospy.get_param("~ir_home_ao_iniciar", False):
             self.ir_para("home")
+        self._publicar_estado()
+        rospy.Timer(rospy.Duration(0.5), self._publicar_estado)   # /tm_node/estado a 2 Hz
         rospy.loginfo("tm_node pronto (action: transfer_piece, modo: %s).", self.modo)
 
     # ----------------------------------------------------------- primitivas
@@ -187,8 +195,8 @@ class TMNode(object):
     def execute(self, goal):
         fb = TransferPieceFeedback()
         res = TransferPieceResult()
-        chave_place = "place_" + goal.destino
         rospy.loginfo("Pedido: retirar %s do Pioneer e depositar na %s", goal.peca, goal.destino)
+        ultima = {"pose": None}
 
         def etapa(nome):
             if self.server.is_preempt_requested():
@@ -200,35 +208,35 @@ class TMNode(object):
         def mover(nome):
             if not self.ir_para(nome):
                 raise RuntimeError("falha ao ir para %s" % nome)
+            ultima["pose"] = nome
 
-        if not self.tem_pose(chave_place):
+        # Todas as poses do roteiro (inclusive as pre-poses) sao obrigatorias.
+        if goal.destino not in ("esquerda", "direita"):
             res.success, res.message = False, "destino invalido: %s" % goal.destino
             self.server.set_aborted(res)
             return
+        faltam = [p for p in seg.poses_do_roteiro(goal.destino) if not self.tem_pose(p)]
+        if faltam:
+            res.success, res.message = False, "poses nao ensinadas: %s" % ", ".join(faltam)
+            rospy.logerr("Pedido recusado: %s", res.message)
+            self.server.set_aborted(res)
+            return
 
+        self.ocupado = True
         try:
-            # Retirada (sobre o Pioneer). O Pioneer esta parado em C4.
-            etapa("IR_PRE_PICK")
-            self.abrir_gripper()
-            mover("pre_pick")
-            mover("pick")
-            etapa("PICK_STARTED")      # inicio da pega confirmado ao Maestro
-            self.fechar_gripper()
-            mover("pre_pick")          # ergue a peca acima do Pioneer
-            etapa("PICK_CLEAR")        # braco livre do Pioneer: pode partir
-            # Transferencia para a mesa de deposito (em paralelo com o Pioneer)
-            etapa("IR_PLACE")
-            mover("pre_" + chave_place if self.tem_pose("pre_" + chave_place) else chave_place)
-            mover(chave_place)
-            etapa("PLACING")
-            self.abrir_gripper()
-            if self.tem_pose("pre_" + chave_place):
-                mover("pre_" + chave_place)
-            etapa("HOME")
-            mover("home")
+            # home -> pre_pick -> pick -> pre_pick -> pre_place_X -> place_X -> pre_place_X -> home
+            for tipo, valor in seg.roteiro_transferencia(goal.destino):
+                if tipo == "etapa":
+                    etapa(valor)
+                elif tipo == "garra":
+                    (self.abrir_gripper if valor == "abrir" else self.fechar_gripper)()
+                else:
+                    if self.server.is_preempt_requested():
+                        raise Preemptado()
+                    mover(valor)
         except Preemptado:
-            rospy.logwarn("Missao do TM preemptada; voltando para home.")
-            self.ir_para("home")
+            rospy.logwarn("Missao do TM preemptada; voltando para home pela pre-pose.")
+            self._voltar_home(ultima["pose"], goal.destino)
             res.success, res.message = False, "preemptado"
             self.server.set_preempted(res)
             return
@@ -237,9 +245,41 @@ class TMNode(object):
             res.success, res.message = False, str(e)
             self.server.set_aborted(res)
             return
+        finally:
+            self.ocupado = False
 
         res.success, res.message = True, "peca %s depositada (%s)" % (goal.peca, goal.destino)
         self.server.set_succeeded(res)
+
+    def _voltar_home(self, ultima_pose, destino):
+        """Volta para home saindo PRIMEIRO pela pre-pose (nunca arrasta pela peca/mesa)."""
+        saida = {"pick": "pre_pick", "place_" + destino: "pre_place_" + destino}.get(ultima_pose)
+        if saida:
+            self.ir_para(saida)
+        self.ir_para("home")
+
+    # ------------------------------------------------- estado para o Maestro
+    def _publicar_estado(self, _evento=None):
+        """HOME | OCUPADO | FORA_DE_HOME (o Pioneer so parte com o braco em HOME)."""
+        if self.ocupado:
+            estado = "OCUPADO"
+        elif self.group is None:
+            estado = "HOME"                       # modo simulado
+        else:
+            try:
+                nomes = self.group.get_active_joints()
+                atual = dict(zip(nomes, self.group.get_current_joint_values()))
+                home = self.poses.get("home")
+                disponivel = ("home" in self.gravadas) if self.exigir_gravadas else (home is not None)
+                if not disponivel:
+                    estado = "FORA_DE_HOME"           # sem 'home' ensinada nao da para confirmar
+                else:
+                    if not isinstance(home, dict):
+                        home = dict(zip(nomes, home))
+                    estado = "HOME" if seg.em_home(atual, home) else "FORA_DE_HOME"
+            except Exception:
+                estado = "FORA_DE_HOME"
+        self.estado_pub.publish(String(estado))
 
 
 if __name__ == "__main__":

@@ -138,6 +138,33 @@ class TestAreaDeTrabalhoTM(unittest.TestCase):
         self.assertTrue(self.seg.ja_na_pose({"a": 0.0}, {"a": math.radians(0.1)}, ["a"]))
         self.assertFalse(self.seg.ja_na_pose({"a": 0.0}, {"a": math.radians(1)}, ["a"]))
 
+    def test_roteiro_do_braco_passa_pelas_pre_poses(self):
+        for lado in ("esquerda", "direita"):
+            r = self.seg.roteiro_transferencia(lado)
+            movs = [v for k, v in r if k == "mover"]
+            self.assertEqual(movs, ["pre_pick", "pick", "pre_pick", "pre_place_" + lado,
+                                    "place_" + lado, "pre_place_" + lado, "home"])
+            etapas = [v for k, v in r if k == "etapa"]
+            self.assertEqual(etapas, ["IR_PRE_PICK", "PICK_STARTED", "PICK_CLEAR",
+                                      "IR_PLACE", "PLACING", "HOME"])
+            # garra fecha na peca (em pick) e abre na mesa (em place)
+            i_pick, i_place = r.index(("mover", "pick")), r.index(("mover", "place_" + lado))
+            self.assertIn(("garra", "fechar"), r[i_pick:i_pick + 3])
+            self.assertIn(("garra", "abrir"), r[i_place:i_place + 3])
+            # liberacao do Pioneer (PICK_CLEAR) so depois de sair de cima dele (pre_pick)
+            self.assertLess(r.index(("mover", "pre_pick"), i_pick), r.index(("etapa", "PICK_CLEAR")))
+            self.assertEqual(r[-1], ("mover", "home"))
+            for pose in self.seg.poses_do_roteiro(lado):
+                self.assertIn(pose, self.gravadas, pose)
+
+    def test_em_home(self):
+        home = self.gravadas["home"]
+        quase = dict((j, v + math.radians(1.0)) for j, v in home.items())
+        longe = dict(home, shoulder_1_joint=home["shoulder_1_joint"] - math.radians(10))
+        self.assertTrue(self.seg.em_home(home, home))
+        self.assertTrue(self.seg.em_home(quase, home))
+        self.assertFalse(self.seg.em_home(longe, home))
+
     def test_restricao_simetrica(self):
         lo, hi = self.limites["shoulder_1_joint"]
         centro, meia = 0.5 * (lo + hi), 0.5 * (hi - lo)

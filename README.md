@@ -92,9 +92,11 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
   [*] --> ORDENA: lê YAML, valida, ordena por prioridade
-  ORDENA --> IR_COLETA
+  ORDENA --> INICIO
+  INICIO --> IR_COLETA: Pioneer em C4 (origem) e braço em HOME
+  INICIO --> ABORTADA: Pioneer fora de C4
   IR_COLETA --> CARREGANDO: chegada (move_base SUCCEEDED)
-  CARREGANDO --> ESPERA_TM: TM ainda depositando a peça anterior
+  CARREGANDO --> ESPERA_TM: TM ainda depositando a peça anterior / braço fora de HOME
   CARREGANDO --> IR_ENTREGA: TM livre (set max_vel da peça)
   ESPERA_TM --> IR_ENTREGA
   IR_ENTREGA --> VALIDA_POSE: chegada em C4
@@ -107,6 +109,32 @@ stateDiagram-v2
   VALIDA_POSE --> FALHA: 6 correções sem convergir (braço NÃO é acionado)
   FALHA --> IR_COLETA: próxima missão
 ```
+
+**Partida.** Todo teste começa com o **Pioneer em C4** (a origem do mapa; tolerância de 0,30 m e 20°) e o **braço em
+`home`**. O Maestro mede a pose pelo `/amcl_pose` e lê `/tm_node/estado` (`HOME` / `OCUPADO` / `FORA_DE_HOME`, publicado
+pelo `tm_node` a 2 Hz). O Pioneer só começa a andar com o braço em `HOME`. Se o Pioneer não estiver em C4, a bateria é
+abortada (`INICIO FALHA` no CSV). Antes de cada volta a C4, o Maestro também espera o braço terminar e estar em `HOME`.
+
+**Ciclo de uma peça (ex.: P1 de C1, mesa da esquerda):**
+
+| # | Quem | Operação | Trecho |
+|---|---|---|---|
+| 1 | Pioneer | coleta | C4 → C1 (0,35 m/s) |
+| 2 | Pioneer | carga simulada | 3 s em C1 |
+| 3 | Pioneer | espera o braço terminar a peça anterior e estar em `home` | C1 |
+| 4 | Pioneer | entrega | C1 → C4 (velocidade da peça) |
+| 5 | Pioneer | validação de pose e correção fina | C4 (< 5 cm, < 3°) |
+| 6 | Maestro | handshake: "retire a peça e coloque na esquerda" | action `transfer_piece` |
+| 7 | Braço | aproximação | `home → pre_pick` |
+| 8 | Braço | pega (garra fecha) | `pre_pick → pick` (`PICK_STARTED`) |
+| 9 | Braço | ergue a peça | `pick → pre_pick` (`PICK_CLEAR`) |
+| 10 | Maestro | **libera o Pioneer** (braço fora de cima dele) | o Pioneer sai para a próxima coleta |
+| 11 | Braço | leva até a mesa (em paralelo com o Pioneer) | `pre_pick → pre_place_esquerda → place_esquerda` |
+| 12 | Braço | solta (garra abre) e sobe | `place_esquerda → pre_place_esquerda` |
+| 13 | Braço | fim do ciclo | `pre_place_esquerda → home` |
+
+O braço **sempre passa pelas pre-poses** (todas obrigatórias: sem elas o pedido é recusado). Se o pedido for cancelado,
+ele volta para `home` saindo primeiro pela pre-pose em que estiver.
 
 **Sequência do TM (feedback `etapa`):** `IR_PRE_PICK → PICK_STARTED → PICK_CLEAR → IR_PLACE → PLACING → HOME`.
 

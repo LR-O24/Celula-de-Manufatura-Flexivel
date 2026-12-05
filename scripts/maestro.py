@@ -24,6 +24,7 @@ from actionlib_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
 from nav_msgs.msg import Odometry
+from std_msgs.msg import String
 from std_srvs.srv import Empty
 
 from celula_integrada.msg import TransferPieceAction, TransferPieceGoal
@@ -97,6 +98,12 @@ class Maestro(object):
         self.tm_tentativas = int(g("~tm_tentativas", 2))
         self.evento_liberacao = g("~evento_liberacao", "PICK_CLEAR")
         self.local_final = g("~local_final", "")
+        # Partida: Pioneer em C4 (posicao original) e braco em home
+        self.exigir_inicio_em_c4 = bool(g("~exigir_inicio_em_c4", True))
+        self.tol_inicio_pos = float(g("~tol_inicio_pos", 0.30))                    # m
+        self.tol_inicio_ang = math.radians(float(g("~tol_inicio_ang_deg", 20.0)))  # rad
+        self.exigir_braco_home = bool(g("~exigir_braco_home", True))
+        self.estado_tm = None
         self.dwa_ns = g("~dwa_ns", "/move_base/DWAPlannerROS")
         self.v_ang_corr = float(g("~vel_ang_correcao", 0.3))
         self.v_lin_corr = float(g("~vel_lin_correcao", 0.08))
@@ -120,6 +127,7 @@ class Maestro(object):
         self.amcl_msg, self.amcl_cont = None, 0
         rospy.Subscriber("/odom", Odometry, self._odom_cb, queue_size=1)
         rospy.Subscriber("/amcl_pose", PoseWithCovarianceStamped, self._amcl_cb, queue_size=5)
+        rospy.Subscriber(g("~topico_estado_tm", "/tm_node/estado"), String, self._estado_tm_cb, queue_size=1)
         self.cmd_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
 
         self.mb = actionlib.SimpleActionClient("move_base", MoveBaseAction)
@@ -398,6 +406,7 @@ class Maestro(object):
         # 3) Navegacao para entrega com o max_vel da peca
         if self.esperar_tm_antes_c4:   # C4 ocupado pelo braco ainda trabalhando?
             self.esperar_tm_livre(ctx, "antes_de_ir_para_C4")
+            self.esperar_braco_home(ctx, "antes_de_ir_para_C4")   # C4 so com o braco em home
         aplicada = self.set_vel(info["max_vel"])
         self.log(*ctx, estado="IR_ENTREGA", evento="velocidade_max",
                  detalhe="catalogo=%.2f aplicada=%s" % (float(info["max_vel"]), aplicada))
@@ -427,10 +436,57 @@ class Maestro(object):
             self.log(t["missao"], t["peca"], t["origem"], "RESUMO", "tempos_s", det)
         self.log("-", "-", "-", "BATERIA", "fim", str(resultado))
 
+    # ------------------------------------------------ condicoes de partida
+    def _estado_tm_cb(self, m):
+        self.estado_tm = m.data
+
+    def esperar_braco_home(self, ctx, motivo):
+        """Bloqueia ate o tm_node publicar HOME (braco parado na pose de descanso)."""
+        if not self.exigir_braco_home or self.estado_tm == "HOME":
+            return True
+        self.log(*ctx, estado="ESPERA_HOME_TM", evento="inicio",
+                 detalhe="%s estado_braco=%s" % (motivo, self.estado_tm))
+        t_aviso = time.time()
+        while not rospy.is_shutdown() and self.estado_tm != "HOME":
+            if time.time() - t_aviso > 10.0:
+                rospy.logwarn("Aguardando o braco em HOME (estado atual: %s). Leve-o para 'home' "
+                              "(testar_pose.py home) ou confira o tm_node.", self.estado_tm)
+                t_aviso = time.time()
+            rospy.sleep(0.2)
+        self.log(*ctx, estado="ESPERA_HOME_TM", evento="fim", detalhe=motivo)
+        return not rospy.is_shutdown()
+
+    def verificar_inicio(self):
+        """Partida so com o Pioneer em C4 (posicao original) e o braco em home."""
+        ctx = ("-", "-", "-")
+        if self.exigir_inicio_em_c4:
+            try:
+                pose, cov, _ = self.medir_pose()
+            except rospy.ROSException as e:
+                self.log(*ctx, estado="INICIO", evento="FALHA", detalhe="sem /amcl_pose: %s" % e)
+                return False
+            e, dth, _, _ = cu.erro_pose(self.locais["C4"], pose)
+            det = "erro_pos=%.3fm erro_ang=%.1fdeg (tol %.2fm / %.0fdeg)" % (
+                e, math.degrees(dth), self.tol_inicio_pos, math.degrees(self.tol_inicio_ang))
+            if e > self.tol_inicio_pos or abs(dth) > self.tol_inicio_ang:
+                self.log(*ctx, estado="INICIO", evento="FALHA",
+                         detalhe="Pioneer fora de C4: " + det + ". Posicione-o em C4 (origem) e reinicie.")
+                return False
+            self.log(*ctx, estado="INICIO", evento="pioneer_em_c4", detalhe=det)
+        if not self.esperar_braco_home(ctx, "partida"):
+            return False
+        self.log(*ctx, estado="INICIO", evento="braco_em_home")
+        return True
+
     def run(self):
         while self.odom is None and not rospy.is_shutdown():
             rospy.loginfo_throttle(5, "Aguardando /odom...")
             rospy.sleep(0.2)
+        if not self.verificar_inicio():
+            self.log("-", "-", "-", "BATERIA", "ABORTADA", "condicoes de partida nao atendidas")
+            self.log.fechar()
+            rospy.logerr("Bateria NAO iniciada: confira o log (estado INICIO).")
+            return
         t0 = rospy.Time.now().to_sec()
         self.log("-", "-", "-", "BATERIA", "inicio", "%d missoes" % len(self.fila))
         resultado = {"ok": 0, "falha": 0}
