@@ -18,6 +18,7 @@ install(PROGRAMS
   scripts/analisar_log.py
   scripts/verificar_locais.py
   scripts/gravar_pose.py
+  scripts/testar_pose.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
 install(DIRECTORY launch config maps rviz env

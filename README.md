@@ -247,6 +247,15 @@ As poses vão para [`config/poses_gravadas.yaml`](config/poses_gravadas.yaml), c
 cada junta. `pick` e `pre_pick` devem ser gravadas com o Pioneer parado em C4 e uma peça em cima. `pre_place_esquerda`
 e `pre_place_direita` são opcionais (aproximação das mesas). Gravar de novo um nome substitui a pose anterior.
 
+**Primeiro movimento pelo ROS, uma pose por vez.** Com o `Listen_task` em Play (`is_sct_connected: True`):
+```bash
+rosrun celula_integrada testar_pose.py home          # planeja, mostra no RViz e pergunta antes de mover
+rosrun celula_integrada testar_pose.py pre_pick --vel 0.05
+```
+Comece por `home` (a mais próxima da posição de descanso), depois `pre_pick` → `pick` → `pre_pick` → `place_esquerda`
+→ `home` → `place_direita` → `home`, sempre com alguém no botão de emergência. Só depois rode o ciclo completo com o
+`tm_node`.
+
 ## Roteiro do vídeo (até 4 min)
 
 1. Terminal do Maestro com `fila_ordenada` ao lado do YAML (ordenação por prioridade).
