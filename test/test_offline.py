@@ -188,6 +188,15 @@ class TestAreaDeTrabalhoTM(unittest.TestCase):
         self.assertTrue(self.seg.em_home(quase, home))
         self.assertFalse(self.seg.em_home(longe, home))
 
+    def test_saida_segura_home_no_reset(self):
+        g = self.gravadas
+        self.assertEqual(self.seg.saida_segura_home(g["home"], g), [])
+        self.assertEqual(self.seg.saida_segura_home(g["pick"], g), ["pre_pick", "home"])
+        self.assertEqual(self.seg.saida_segura_home(g["place_direita"], g),
+                         ["pre_place_direita", "home"])
+        # pre_place_esquerda == home, entao basta subir direto para home
+        self.assertEqual(self.seg.saida_segura_home(g["place_esquerda"], g), ["home"])
+
     def test_restricao_simetrica(self):
         lo, hi = self.limites["shoulder_1_joint"]
         centro, meia = 0.5 * (lo + hi), 0.5 * (hi - lo)
@@ -282,6 +291,105 @@ class TestLog(unittest.TestCase):
         self.assertAlmostEqual(t["ciclo_pioneer"], 36)
         self.assertAlmostEqual(t["tm_total"], 15)
         self.assertAlmostEqual(t["paralelismo"], 8)   # TM trabalhou 8 s em paralelo
+
+
+class TestIHMOnline(unittest.TestCase):
+    """Valida o servidor HTTP + API REST da IHM em modo mock (sem ROS)."""
+
+    def setUp(self):
+        import json as _json
+        import threading as _th
+        try:
+            from urllib.request import Request, urlopen
+            from urllib.error import HTTPError
+        except ImportError:
+            from urllib2 import Request, urlopen, HTTPError  # type: ignore
+        import ihm_server
+
+        self._json = _json
+        self.Request = Request
+        self.urlopen = urlopen
+        self.HTTPError = HTTPError
+        raiz = os.path.abspath(os.path.join(AQUI, ".."))
+        self.backend = ihm_server.MockCelulaBackend(
+            os.path.join(raiz, "config", "plano_producao.yaml"),
+            os.path.join(raiz, "config", "poses_tm.yaml"),
+            os.path.join(raiz, "config", "poses_gravadas.yaml"),
+            os.path.join(raiz, "maps", "arena.yaml"),
+        )
+        self.srv = ihm_server.ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            ihm_server.criar_handler(self.backend, os.path.join(raiz, "web")),
+        )
+        self.porta = self.srv.server_address[1]
+        self.t = _th.Thread(target=self.srv.serve_forever)
+        self.t.daemon = True
+        self.t.start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def _get(self, rota):
+        r = self.urlopen("http://127.0.0.1:%d%s" % (self.porta, rota), timeout=5)
+        return r.read().decode("utf-8")
+
+    def _post(self, rota, payload):
+        dados = self._json.dumps(payload).encode("utf-8")
+        req = self.Request(
+            "http://127.0.0.1:%d%s" % (self.porta, rota),
+            data=dados,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            r = self.urlopen(req, timeout=5)
+            return r.getcode(), self._json.loads(r.read().decode("utf-8"))
+        except self.HTTPError as e:
+            return e.code, self._json.loads(e.read().decode("utf-8"))
+
+    def test_arquivos_estaticos_e_mapa(self):
+        html = self._get("/")
+        self.assertIn("canvas2d", html)
+        self.assertIn("canvas3d", html)
+        cfg = self._json.loads(self._get("/api/config"))
+        self.assertIn("C4", cfg["locais"])
+        self.assertGreater(len(cfg["mapa"]["walls_3d"]), 50)
+
+    def test_velocidade_emergencia_e_reset(self):
+        import time as _time
+        code, resp = self._post("/api/velocity", {"pioneer_max_vel": 0.45, "tm_vel_scaling": 0.35})
+        self.assertEqual(code, 200)
+        self.assertTrue(resp["ok"])
+        st = self._json.loads(self._get("/api/state"))
+        self.assertAlmostEqual(st["pioneer"]["max_vel_aplicada"], 0.45)
+        self.assertAlmostEqual(st["tm"]["vel_scaling"], 0.35)
+
+        # Inicia navegacao para C1 e aciona emergencia imediata
+        code, _ = self._post("/api/pioneer/goto", {"local": "C1"})
+        self.assertEqual(code, 200)
+        _time.sleep(0.15)
+        code, _ = self._post("/api/emergency", {})
+        self.assertEqual(code, 200)
+        st = self._json.loads(self._get("/api/state"))
+        self.assertTrue(st["emergencia"])
+        self.assertEqual(st["pioneer"]["estado"], "EMERGENCIA")
+
+        # Comando comum deve ser bloqueado enquanto emergencia estiver ativa
+        code_blk, _ = self._post("/api/pioneer/goto", {"local": "C2"})
+        self.assertEqual(code_blk, 409)
+
+        # Reset destrava emergencia, leva TM para Home e Pioneer de volta para C4
+        code_rst, _ = self._post("/api/reset", {})
+        self.assertEqual(code_rst, 200)
+        t0 = _time.time()
+        while _time.time() - t0 < 8.0:
+            st = self._json.loads(self._get("/api/state"))
+            if not st["controlador"]["ocupado"]:
+                break
+            _time.sleep(0.1)
+        self.assertFalse(st["emergencia"])
+        self.assertTrue(st["pioneer"]["erro_c4"]["ok"])
+        self.assertEqual(st["tm"]["estado"], "HOME")
 
 
 if __name__ == "__main__":

@@ -109,6 +109,39 @@ def em_home(atual, home, tol=math.radians(2.0)):
     return all(abs(float(atual[j]) - float(home[j])) < tol for j in home)
 
 
+def saida_segura_home(atual, poses, limiar_abaixado_rad=math.radians(15.0)):
+    """Sequencia segura de poses para levar o braco do estado 'atual' ate 'home'
+    (usada pelo comando de Reset da IHM).
+
+    Se o braco estiver abaixado (shoulder_2_joint > limiar), sobe PRIMEIRO pela
+    pre-pose correspondente ao setor de J1 (pre_pick perto de C4, pre_place_esquerda
+    a esquerda, pre_place_direita a direita) antes de girar para 'home'."""
+    home = poses.get("home")
+    if not home or not isinstance(home, dict):
+        return ["home"]
+    if atual and all(j in atual for j in home) and em_home(atual, home):
+        return []
+    seq = []
+    if atual and "shoulder_2_joint" in atual and "shoulder_1_joint" in atual:
+        j1 = float(atual["shoulder_1_joint"])
+        j2 = float(atual["shoulder_2_joint"])
+        if j2 > float(home.get("shoulder_2_joint", 0.0)) + limiar_abaixado_rad:
+            if j1 > math.radians(40.0) and "pre_place_esquerda" in poses:
+                pre = "pre_place_esquerda"
+            elif j1 < math.radians(-25.0) and "pre_place_direita" in poses:
+                pre = "pre_place_direita"
+            elif "pre_pick" in poses:
+                pre = "pre_pick"
+            else:
+                pre = None
+            if pre and pre != "home":
+                p_pre = poses[pre]
+                if not (isinstance(p_pre, dict) and em_home(p_pre, home)):
+                    seq.append(pre)
+    seq.append("home")
+    return seq
+
+
 # --------------------------------------------- esperar o braco chegar/parar
 # O driver do TM conclui a action de trajetoria quando ENVIA os pontos ao
 # controlador, nao quando o braco CHEGA (e com o % de velocidade do TMflow o braco

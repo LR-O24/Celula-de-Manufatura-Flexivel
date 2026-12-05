@@ -11,6 +11,7 @@ Maquina de estados de cada missao (fila ja ordenada por prioridade):
               -> HANDSHAKE -> LIBERADO  (Pioneer segue para a proxima missao
                                          enquanto o TM termina a deposicao)
 """
+import json
 import math
 import os
 import shutil
@@ -24,7 +25,7 @@ from actionlib_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
 from nav_msgs.msg import Odometry
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Empty
 
 from celula_integrada.msg import TransferPieceAction, TransferPieceGoal
@@ -107,6 +108,8 @@ class Maestro(object):
         # com o braco em pose incerta)
         self.abortar_se_tm_falhar = bool(g("~abortar_se_tm_falhar", True))
         self.abortar = None
+        self.emergencia = False
+        self.ativo = True
         self.estado_tm = None
         self.dwa_ns = g("~dwa_ns", "/move_base/DWAPlannerROS")
         self.v_ang_corr = float(g("~vel_ang_correcao", 0.3))
@@ -118,7 +121,9 @@ class Maestro(object):
         self.catalogo = self.cfg["catalogo_pecas"]
         self.fila = ordenacao.ordenar(self.cfg)
 
-        self.log = cu.LogCSV(self.log_path, lambda: rospy.Time.now().to_sec(), rospy.loginfo)
+        self.status_pub = rospy.Publisher("/maestro/status", String, queue_size=1, latch=True)
+        self._csv_log = cu.LogCSV(self.log_path, lambda: rospy.Time.now().to_sec(), rospy.loginfo)
+        self.log = self._registrar_evento
         self.log("-", "-", "-", "INIT", "plano_arquivo",
                  " ".join(ordenacao.descrever(self.cfg["plano"], self.catalogo)))
         self.log("-", "-", "-", "INIT", "fila_ordenada",
@@ -132,6 +137,7 @@ class Maestro(object):
         rospy.Subscriber("/odom", Odometry, self._odom_cb, queue_size=1)
         rospy.Subscriber("/amcl_pose", PoseWithCovarianceStamped, self._amcl_cb, queue_size=5)
         rospy.Subscriber(g("~topico_estado_tm", "/tm_node/estado"), String, self._estado_tm_cb, queue_size=1)
+        rospy.Subscriber("/celula/emergencia", Bool, self._emergencia_cb, queue_size=1)
         self.cmd_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
 
         self.mb = actionlib.SimpleActionClient("move_base", MoveBaseAction)
@@ -160,6 +166,53 @@ class Maestro(object):
         rospy.on_shutdown(self._shutdown)
 
     # ----------------------------------------------------------------- util
+    def _registrar_evento(self, missao, peca, origem, estado, evento, detalhe=""):
+        self._csv_log(missao, peca, origem, estado, evento, detalhe)
+        try:
+            payload = {
+                "ativo": bool(self.ativo),
+                "emergencia": bool(self.emergencia),
+                "missao": missao,
+                "total_missoes": len(self.fila),
+                "peca": peca,
+                "origem": origem,
+                "estado": estado,
+                "evento": evento,
+                "detalhe": detalhe,
+                "fila": [
+                    {
+                        "idx": k,
+                        "peca": item["peca"],
+                        "origem": item["origem"],
+                        "prioridade": int(self.catalogo[item["peca"]]["prioridade"]),
+                        "destino_tm": self.catalogo[item["peca"]]["destino_tm"],
+                        "max_vel": float(self.catalogo[item["peca"]]["max_vel"]),
+                    }
+                    for k, item in enumerate(self.fila)
+                ],
+            }
+            self.status_pub.publish(String(json.dumps(payload)))
+        except Exception:
+            pass
+
+    def _emergencia_cb(self, msg):
+        if not msg.data:
+            return
+        self.emergencia = True
+        self.abortar = "emergencia acionada pela IHM"
+        try:
+            self.mb.cancel_all_goals()
+        except Exception:
+            pass
+        try:
+            self.tm.cancel_all_goals()
+        except Exception:
+            pass
+        self.parar()
+        self.liberado.set()
+        self.tm_livre.set()
+        self.log("-", "-", "-", "EMERGENCIA", "acionada", "parada imediata solicitada")
+
     def _esperar_servidor(self, cliente, nome):
         while not rospy.is_shutdown():
             rospy.loginfo("Aguardando action server %s...", nome)
@@ -179,12 +232,13 @@ class Maestro(object):
             self.amcl_cont += 1
 
     def _shutdown(self):
+        self.ativo = False
         try:
             self.mb.cancel_all_goals()
             self.cmd_pub.publish(Twist())
         except Exception:
             pass
-        self.log.fechar()
+        self._csv_log.fechar()
 
     def set_vel(self, v):
         """Reconfigura a velocidade linear maxima do DWA. Retorna o valor lido de volta."""
@@ -221,7 +275,7 @@ class Maestro(object):
         """Envia meta ao move_base e aguarda. O desvio de obstaculos dinamicos e
         feito pelo proprio move_base (obstacle_layer + replanejamento)."""
         for tent in range(1, self.nav_tentativas + 1):
-            if rospy.is_shutdown():
+            if rospy.is_shutdown() or self.emergencia:
                 return False
             self.log(*ctx, estado=estado, evento="inicio_navegacao",
                      detalhe="destino=%s tentativa=%d" % (nome, tent))
@@ -240,6 +294,8 @@ class Maestro(object):
                 return True
             self.log(*ctx, estado=estado, evento="navegacao_falhou",
                      detalhe="%s status=%s" % (nome, NOMES_STATUS.get(st, st)))
+            if self.emergencia:
+                return False
             rospy.sleep(1.0)
         return False
 
@@ -284,7 +340,7 @@ class Maestro(object):
             return
         alvo = cu.wrap(self.odom[2] + delta)
         r, t0 = rospy.Rate(20), time.time()
-        while not rospy.is_shutdown() and time.time() - t0 < 15.0:
+        while not rospy.is_shutdown() and not self.emergencia and time.time() - t0 < 15.0:
             err = cu.wrap(alvo - self.odom[2])
             if abs(err) < math.radians(0.4):
                 break
@@ -304,7 +360,7 @@ class Maestro(object):
         x0, y0 = self.odom[0], self.odom[1]
         sinal = 1.0 if dist > 0 else -1.0
         r, t0 = rospy.Rate(20), time.time()
-        while not rospy.is_shutdown() and time.time() - t0 < 15.0:
+        while not rospy.is_shutdown() and not self.emergencia and time.time() - t0 < 15.0:
             falta = abs(dist) - math.hypot(self.odom[0] - x0, self.odom[1] - y0)
             if falta < 0.004:
                 break
@@ -317,6 +373,8 @@ class Maestro(object):
     def validar_e_corrigir(self, ctx, nome):
         alvo = self.locais[nome]
         for it in range(self.max_iter_corr + 1):
+            if self.emergencia:
+                return False
             rospy.sleep(0.5)    # deixa o robo assentar antes de medir
             try:
                 pose, cov, novas = self.medir_pose()
@@ -376,6 +434,8 @@ class Maestro(object):
 
     def handshake(self, ctx, destino):
         for tent in range(1, self.tm_tentativas + 1):
+            if self.emergencia:
+                return False
             self.esperar_tm_livre(ctx, "antes_do_handshake")
             self.log(*ctx, estado="HANDSHAKE", evento="inicio",
                      detalhe="destino=%s tentativa=%d" % (destino, tent))
@@ -448,11 +508,12 @@ class Maestro(object):
         return True
 
     def resumo(self, resultado):
-        for t in cu.tempos_por_missao(self.log.linhas):
+        for t in cu.tempos_por_missao(self._csv_log.linhas):
             campos = ("ciclo_pioneer", "nav_coleta", "nav_entrega", "validacao",
                       "handshake_ate_liberacao", "tm_total", "paralelismo")
             det = " ".join("%s=%s" % (c, "-" if t[c] is None else "%.2f" % t[c]) for c in campos)
             self.log(t["missao"], t["peca"], t["origem"], "RESUMO", "tempos_s", det)
+        self.ativo = False
         self.log("-", "-", "-", "BATERIA", "fim", str(resultado))
 
     # ------------------------------------------------ condicoes de partida
@@ -466,7 +527,7 @@ class Maestro(object):
         self.log(*ctx, estado="ESPERA_HOME_TM", evento="inicio",
                  detalhe="%s estado_braco=%s" % (motivo, self.estado_tm))
         t_aviso = time.time()
-        while not rospy.is_shutdown() and self.estado_tm != "HOME":
+        while not rospy.is_shutdown() and not self.emergencia and self.estado_tm != "HOME":
             if time.time() - t_aviso > 10.0:
                 rospy.logwarn("Aguardando o braco em HOME (estado atual: %s). Leve-o para 'home' "
                               "(testar_pose.py home) ou confira o tm_node.", self.estado_tm)
@@ -502,15 +563,16 @@ class Maestro(object):
             rospy.loginfo_throttle(5, "Aguardando /odom...")
             rospy.sleep(0.2)
         if not self.verificar_inicio():
+            self.ativo = False
             self.log("-", "-", "-", "BATERIA", "ABORTADA", "condicoes de partida nao atendidas")
-            self.log.fechar()
+            self._csv_log.fechar()
             rospy.logerr("Bateria NAO iniciada: confira o log (estado INICIO).")
             return
         t0 = rospy.Time.now().to_sec()
         self.log("-", "-", "-", "BATERIA", "inicio", "%d missoes" % len(self.fila))
         resultado = {"ok": 0, "falha": 0}
         for i, m in enumerate(self.fila):
-            if rospy.is_shutdown():
+            if rospy.is_shutdown() or self.emergencia:
                 break
             try:
                 ok = self.executar_missao(i, m)
@@ -524,13 +586,14 @@ class Maestro(object):
                          "%s; Pioneer parado em C4. Confira o terminal do tm_node." % self.abortar)
                 resultado["abortada"] = self.abortar
                 break
-        self.esperar_tm_livre(("-", "-", "-"), "fim_da_bateria")
-        self.set_vel(self.vel_padrao)
-        if self.local_final and not rospy.is_shutdown():
-            self.navegar(("-", "-", "-"), self.local_final, "RETORNO")
+        if not self.emergencia:
+            self.esperar_tm_livre(("-", "-", "-"), "fim_da_bateria")
+            self.set_vel(self.vel_padrao)
+            if self.local_final and not rospy.is_shutdown():
+                self.navegar(("-", "-", "-"), self.local_final, "RETORNO")
         resultado["duracao_s"] = round(rospy.Time.now().to_sec() - t0, 2)
         self.resumo(resultado)
-        self.log.fechar()
+        self._csv_log.fechar()
         arquivo = self._arquivar()
         rospy.loginfo("Bateria concluida: %s. Log: %s (copia: %s)", resultado, self.log_path, arquivo)
 

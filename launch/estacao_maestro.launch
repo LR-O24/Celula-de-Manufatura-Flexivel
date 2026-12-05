@@ -5,6 +5,8 @@
   <arg name="plano" default="$(find celula_integrada)/config/plano_producao.yaml"/>
   <arg name="log"   default="$(env HOME)/celula_logs/execucao_celula.csv"/>
   <arg name="rviz"  default="true"/>
+  <arg name="ihm"   default="true"/>
+  <arg name="ihm_porta" default="8080"/>
   <!-- Gatilho para liberar o Pioneer: PICK_CLEAR (peca ja erguida, seguro) ou
        PICK_STARTED (assim que o TM confirma o inicio da pega). -->
   <arg name="evento_liberacao" default="PICK_CLEAR"/>
@@ -35,4 +37,16 @@
 
   <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz"
         args="-d $(find celula_integrada)/rviz/nav.rviz"/>
+
+  <node if="$(arg ihm)" pkg="celula_integrada" type="ihm_server.py" name="ihm_server" output="screen">
+    <param name="host"           value="0.0.0.0"/>
+    <param name="porta"          value="$(arg ihm_porta)"/>
+    <param name="modo"           value="ros"/>
+    <param name="plano"          value="$(arg plano)"/>
+    <param name="poses_tm"       value="$(find celula_integrada)/config/poses_tm.yaml"/>
+    <param name="poses_gravadas" value="$(find celula_integrada)/config/poses_gravadas.yaml"/>
+    <param name="mapa"           value="$(find celula_integrada)/maps/arena.yaml"/>
+    <param name="web"            value="$(find celula_integrada)/web"/>
+    <param name="dwa_ns"         value="/move_base/DWAPlannerROS"/>
+  </node>
 </launch>

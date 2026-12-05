@@ -245,7 +245,9 @@ Parada de emergência do Pioneer: `rostopic pub -1 /move_base/cancel actionlib_m
 ### Testes por etapas
 
 ```bash
-python test/test_offline.py                                    # sem ROS: ordenação, geometria, CSV
+python test/test_offline.py                                    # sem ROS: ordenação, geometria, CSV, IHM
+python scripts/ihm_server.py --mock --porta 8080                # IHM web simulada sem ROS (http://localhost:8080)
+roslaunch celula_integrada ihm.launch                           # IHM web conectada aos robôs reais no Wi-Fi local
 python scripts/ordenacao.py config/plano_producao.yaml         # mostra a fila ordenada
 roslaunch celula_integrada estacao_tm.launch modo:=simulado     # Maestro + Pioneer reais, TM fictício
 roslaunch celula_integrada estacao_tm.launch sim:=true          # MoveIt com fake controller (valida poses)
@@ -317,13 +319,16 @@ config/poses_tm.yaml             poses articulares do TM + garra
 config/nav/                      move_base, costmaps, DWA, gmapping (Pioneer + LMS291)
 env/                             variáveis de rede (robô = master) e sincronização de relógio
 launch/robo_*.launch             PC do Pioneer (bringup, navegação, completo)
-launch/estacao_maestro.launch    Notebook 1
+launch/estacao_maestro.launch    Notebook 1 (Maestro + RViz + IHM)
+launch/ihm.launch                IHM Online isolada (supervisão e controle manual/missão)
 launch/estacao_tm.launch         Notebook 2
 launch/mapeamento.launch, teleop.launch
 maps/arena.{pgm,yaml}            mapa da arena (gmapping, 02/12/2026)
 rviz/nav.rviz
+web/                             interface web 2D/3D da IHM Online (100% offline/Wi-Fi local)
 scripts/maestro.py               nó Maestro
 scripts/tm_node.py               action server do TM (MoveIt!)
+scripts/ihm_server.py            servidor ROS + HTTP/SSE da IHM Online
 scripts/ordenacao.py             leitura, validação e ordenação do plano
 scripts/celula_util.py           geometria da validação de pose + log CSV + tempos de ciclo
 scripts/analisar_log.py          análise dos tempos de ciclo

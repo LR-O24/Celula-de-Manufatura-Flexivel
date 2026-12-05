@@ -13,6 +13,7 @@ catkin_package(CATKIN_DEPENDS rospy actionlib actionlib_msgs message_runtime)
 install(PROGRAMS
   scripts/maestro.py
   scripts/tm_node.py
+  scripts/ihm_server.py
   scripts/ordenacao.py
   scripts/celula_util.py
   scripts/analisar_log.py
@@ -22,5 +23,5 @@ install(PROGRAMS
   scripts/tm_seguranca.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
-install(DIRECTORY launch config maps rviz env
+install(DIRECTORY launch config maps rviz env web
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})

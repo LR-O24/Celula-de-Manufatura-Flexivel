@@ -1,0 +1,26 @@
+<launch>
+  <!-- IHM Online da Celula de Manufatura Flexivel (Wi-Fi local).
+       Sobe o servidor web em http://<IP_DO_NOTEBOOK>:8080 para supervisao 2D/3D,
+       controle de velocidade, comandos diretos, missao completa, emergencia e reset.
+       Use modo:=mock para testar sem os robos ligados. -->
+  <arg name="host"  default="0.0.0.0"/>
+  <arg name="porta" default="8080"/>
+  <arg name="modo"  default="ros"/>   <!-- ros | mock -->
+  <arg name="rviz"  default="false"/>
+  <arg name="plano" default="$(find celula_integrada)/config/plano_producao.yaml"/>
+
+  <node pkg="celula_integrada" type="ihm_server.py" name="ihm_server" output="screen">
+    <param name="host"           value="$(arg host)"/>
+    <param name="porta"          value="$(arg porta)"/>
+    <param name="modo"           value="$(arg modo)"/>
+    <param name="plano"          value="$(arg plano)"/>
+    <param name="poses_tm"       value="$(find celula_integrada)/config/poses_tm.yaml"/>
+    <param name="poses_gravadas" value="$(find celula_integrada)/config/poses_gravadas.yaml"/>
+    <param name="mapa"           value="$(find celula_integrada)/maps/arena.yaml"/>
+    <param name="web"            value="$(find celula_integrada)/web"/>
+    <param name="dwa_ns"         value="/move_base/DWAPlannerROS"/>
+  </node>
+
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz"
+        args="-d $(find celula_integrada)/rviz/nav.rviz"/>
+</launch>

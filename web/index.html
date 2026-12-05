@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IHM Online — Célula de Manufatura Flexível</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- BARRA SUPERIOR -->
+  <header class="topbar">
+    <div class="brand">
+      <span id="sysDot" class="brand-dot"></span>
+      <div>
+        <h1>Célula de Manufatura Flexível — IHM Online</h1>
+        <div id="ctrlDesc" class="brand-sub">Conectando ao servidor da célula...</div>
+      </div>
+    </div>
+
+    <div class="conn-bar">
+      <span id="pillMode" class="pill">MODO: --</span>
+      <span id="pillPioneer" class="pill">Pioneer / AMCL</span>
+      <span id="pillMB" class="pill">move_base</span>
+      <span id="pill5891" class="pill" title="Porta 5891 Ethernet Slave (/feedback_states)">TM 5891 (SVR)</span>
+      <span id="pill5890" class="pill" title="Porta 5890 Listen Node (/feedback_states)">TM 5890 (Listen)</span>
+      <span id="pillTMState" class="pill">TM: --</span>
+    </div>
+
+    <div class="top-actions">
+      <button id="btnReset" class="btn btn-reset" title="Retorna o braço TM para Home e o Pioneer para a origem C4">
+        &#8634; RESETAR CÉLULA
+      </button>
+      <button id="btnEmergency" class="btn btn-emergency" title="Cancela todas as ações e imobiliza Pioneer e TM imediatamente">
+        &#9888; EMERGÊNCIA
+      </button>
+    </div>
+  </header>
+
+  <div id="emergencyBanner" class="emergency-banner">
+    PARADA DE EMERGÊNCIA ATIVA — Todos os movimentos foram cancelados. Clique em "RESETAR CÉLULA" para retornar o TM para Home e o Pioneer para a origem (C4).
+  </div>
+
+  <!-- ÁREA PRINCIPAL -->
+  <main class="workspace">
+    <!-- COLUNA ESQUERDA: VISUALIZAÇÃO 2D + 3D + LOG -->
+    <section class="col-left">
+      <div class="card viz-card">
+        <div class="card-header">
+          <div class="card-title">Supervisório Espacial (Estilo RViz 2D &amp; 3D)</div>
+          <div class="tab-group">
+            <button class="tab-btn active" data-viz="split">2D + 3D</button>
+            <button class="tab-btn" data-viz="2d">Mapa 2D</button>
+            <button class="tab-btn" data-viz="3d">Célula 3D</button>
+            <button class="tab-btn" data-viz="stream">Stream RViz</button>
+          </div>
+        </div>
+
+        <div id="vizGrid" class="viz-grid mode-split">
+          <!-- PAINEL 2D -->
+          <div id="pane2d" class="canvas-pane">
+            <canvas id="canvas2d"></canvas>
+            <div class="pane-overlay-top">
+              <span class="pane-tag">RViz 2D — Mapa / Laser / Planos</span>
+              <div class="pane-tools">
+                <button id="btn2dFit" class="mini-btn">Centralizar</button>
+                <button id="btnInitPoseC4" class="mini-btn" title="Publica /initialpose em C4 (2D Pose Estimate)">Pose Inicial C4</button>
+              </div>
+            </div>
+            <div class="pane-legend">
+              <span class="leg-item"><i class="leg-swatch" style="background:#ef4444"></i>Laser /scan</span>
+              <span class="leg-item"><i class="leg-swatch" style="background:#10b981"></i>Plano Global</span>
+              <span class="leg-item"><i class="leg-swatch" style="background:#38bdf8"></i>Pioneer 3DX</span>
+              <span class="leg-item"><i class="leg-swatch" style="background:#c084fc"></i>TM5X-900</span>
+            </div>
+          </div>
+
+          <!-- PAINEL 3D -->
+          <div id="pane3d" class="canvas-pane">
+            <canvas id="canvas3d"></canvas>
+            <div class="pane-overlay-top">
+              <span class="pane-tag">RViz 3D — Gêmeo Digital em Tempo Real</span>
+              <div class="pane-tools">
+                <button class="mini-btn" data-cam="overview">Geral</button>
+                <button class="mini-btn" data-cam="c4">Posto C4 / TM</button>
+                <button class="mini-btn" data-cam="pioneer">Seguir Pioneer</button>
+                <button class="mini-btn" data-cam="top">Topo</button>
+              </div>
+            </div>
+            <div class="pane-legend">
+              <span>Arraste: Orbitar 3D &bull; Shift+Arraste: Mover &bull; Scroll: Zoom</span>
+            </div>
+          </div>
+
+          <!-- PAINEL STREAM EXTERNO DO RVIZ -->
+          <div id="paneStream" class="canvas-pane hidden">
+            <div class="stream-box">
+              <div class="check-row">
+                <span>Espelhamento opcional de vídeo MJPEG / WebRTC / noVNC da janela do RViz do Notebook 1:</span>
+              </div>
+              <div class="stream-controls">
+                <input id="streamUrlInput" class="input-text" style="flex:1"
+                       placeholder="Ex.: http://192.168.1.101:8081/stream?topic=/rviz_image ou URL do noVNC" />
+                <button id="btnLoadStream" class="btn btn-cyan">Conectar Stream</button>
+              </div>
+              <div id="streamFrameWrap" class="stream-frame-wrap">
+                <span style="color:var(--muted);font-size:0.82rem;padding:16px;text-align:center">
+                  As abas <b>Mapa 2D</b> e <b>Célula 3D</b> já renderizam o mapa, laser, rotas, Pioneer e juntas do TM5X-900 nativamente sem pacotes extras.<br/>
+                  Se desejar espelhar a janela nativa do RViz Desktop (ex.: via <code>web_video_server</code> ou <code>noVNC</code>), informe a URL acima.
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MISSÃO COMPLETA + PLANO DE PRODUÇÃO + LOG -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Missão Completa &amp; Plano de Produção (Maestro)</div>
+          <button id="btnRunPlan" class="btn btn-green">
+            &#9654; Executar Plano Completo (YAML)
+          </button>
+        </div>
+
+        <div class="mission-form">
+          <div class="field">
+            <label for="selMissaoOrigem">Ponto de Coleta (Pioneer)</label>
+            <select id="selMissaoOrigem">
+              <option value="C1">C1 — Sala Direita (Baixo)</option>
+              <option value="C2">C2 — Sala Direita (Cima)</option>
+              <option value="C3">C3 — Fundo do Corredor</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="selMissaoPeca">Peça (Catálogo)</label>
+            <select id="selMissaoPeca">
+              <option value="P1">P1 (vel 0.5 m/s, prio 1)</option>
+              <option value="P2">P2 (vel 0.3 m/s, prio 2)</option>
+              <option value="P3">P3 (vel 0.4 m/s, prio 3)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="selMissaoDestino">Posição de Depósito (TM)</label>
+            <select id="selMissaoDestino">
+              <option value="esquerda">Mesa Esquerda</option>
+              <option value="direita">Mesa Direita</option>
+            </select>
+          </div>
+          <button id="btnRunMission" class="btn btn-primary">
+            Executar Missão Completa
+          </button>
+        </div>
+
+        <div class="check-row">
+          <span>Fila ordenada por prioridade (<code id="maestroStateTxt">INATIVO</code>):</span>
+        </div>
+        <div id="queueList" class="queue-list"></div>
+
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </section>
+
+    <!-- COLUNA DIREITA: STATUS E COMANDOS DE CADA ROBÔ -->
+    <section class="col-right">
+      <!-- CARD PIONEER 3DX -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Robô Móvel — Pioneer 3DX</div>
+          <span id="pioneerCargoBadge" class="badge">Sem peça</span>
+        </div>
+
+        <div id="pioneerBanner" class="action-banner">
+          <div>
+            <div id="pioneerActionTxt" class="action-main">Aguardando dados...</div>
+            <div id="pioneerStateSub" class="action-sub">Estado: IDLE</div>
+          </div>
+          <span id="pioneerStateBadge" class="badge">IDLE</span>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric">
+            <div class="metric-label">Posição X / Y</div>
+            <div id="mPioneerXY" class="metric-val">0.00, 0.00 m</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Orientação θ</div>
+            <div id="mPioneerTh" class="metric-val">0.0°</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Velocidade Atual</div>
+            <div id="mPioneerVel" class="metric-val">0.00 m/s</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Erro até C4</div>
+            <div id="mPioneerErrC4" class="metric-val">0.0 cm / 0.0°</div>
+          </div>
+        </div>
+
+        <!-- CONTROLE DE VELOCIDADE DO PIONEER -->
+        <div class="speed-box">
+          <div class="speed-top">
+            <span>Velocidade Máxima (DWA <code>max_vel</code>)</span>
+            <strong>Solicitada: <span id="lblPioneerVelReq">0.35</span> m/s &bull; Aplicada: <span id="lblPioneerVelApp">0.35</span> m/s</strong>
+          </div>
+          <div class="speed-row">
+            <input id="rngPioneerVel" type="range" min="0.10" max="0.60" step="0.05" value="0.35" />
+            <button id="btnSetPioneerVel" class="btn btn-cyan">Aplicar</button>
+          </div>
+          <div class="presets">
+            <button class="chip" data-pvel="0.20">0.20 m/s (Lento)</button>
+            <button class="chip" data-pvel="0.30">0.30 m/s (P2)</button>
+            <button class="chip" data-pvel="0.35">0.35 m/s (Coleta)</button>
+            <button class="chip" data-pvel="0.40">0.40 m/s (P3)</button>
+            <button class="chip" data-pvel="0.50">0.50 m/s (P1)</button>
+          </div>
+        </div>
+
+        <!-- COMANDOS DE DESTINO DO PIONEER -->
+        <div class="check-row">
+          <span>Enviar Pioneer diretamente para o ponto:</span>
+          <label>
+            <input id="chkValidarC4" type="checkbox" checked />
+            Correção fina (&lt;5cm, &lt;3°) ao chegar em C4
+          </label>
+        </div>
+        <div class="btn-grid-4">
+          <button class="btn cmd-goto" data-goto="C1">Ir p/ C1</button>
+          <button class="btn cmd-goto" data-goto="C2">Ir p/ C2</button>
+          <button class="btn cmd-goto" data-goto="C3">Ir p/ C3</button>
+          <button class="btn btn-cyan cmd-goto" data-goto="C4">Ir p/ C4 (Origem)</button>
+        </div>
+      </div>
+
+      <!-- CARD BRAÇO ROBÓTICO TM5X-900 -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Manipulador — Techman TM5X-900</div>
+          <span id="tmGripperBadge" class="badge">Garra: aberta</span>
+        </div>
+
+        <div id="tmBanner" class="action-banner">
+          <div>
+            <div id="tmActionTxt" class="action-main">Aguardando em Home</div>
+            <div id="tmStateSub" class="action-sub">Alvo: home &bull; Etapa: IDLE</div>
+          </div>
+          <span id="tmStateBadge" class="badge">HOME</span>
+        </div>
+
+        <!-- PIPELINE DE ETAPAS DA ACTION -->
+        <div class="tm-stepper" id="tmStepper">
+          <div class="step-node" data-step="IR_PRE_PICK">PRE_PICK</div>
+          <div class="step-node" data-step="PICK_STARTED">PICK</div>
+          <div class="step-node" data-step="PICK_CLEAR">CLEAR</div>
+          <div class="step-node" data-step="IR_PLACE">IR_PLACE</div>
+          <div class="step-node" data-step="PLACING">PLACING</div>
+          <div class="step-node" data-step="HOME">HOME</div>
+        </div>
+
+        <!-- LEITURA ARTICULAR J1..J6 -->
+        <div class="joints-strip" id="jointsStrip">
+          <div class="joint-cell"><span>J1 ([-90,90])</span><strong id="jVal0">0.0°</strong></div>
+          <div class="joint-cell"><span>J2</span><strong id="jVal1">0.0°</strong></div>
+          <div class="joint-cell"><span>J3</span><strong id="jVal2">0.0°</strong></div>
+          <div class="joint-cell"><span>J4</span><strong id="jVal3">0.0°</strong></div>
+          <div class="joint-cell"><span>J5</span><strong id="jVal4">0.0°</strong></div>
+          <div class="joint-cell"><span>J6</span><strong id="jVal5">0.0°</strong></div>
+        </div>
+
+        <!-- CONTROLE DE VELOCIDADE DO TM -->
+        <div class="speed-box">
+          <div class="speed-top">
+            <span>Escala de Velocidade / Aceleração (MoveIt!)</span>
+            <strong>Ativa: <span id="lblTmVel">20%</span></strong>
+          </div>
+          <div class="speed-row">
+            <input id="rngTmVel" type="range" min="5" max="100" step="5" value="20" />
+            <button id="btnSetTmVel" class="btn btn-cyan">Aplicar</button>
+          </div>
+          <div class="presets">
+            <button class="chip" data-tvel="10">10% (Cauteloso)</button>
+            <button class="chip" data-tvel="20">20% (Padrão)</button>
+            <button class="chip" data-tvel="35">35%</button>
+            <button class="chip" data-tvel="50">50%</button>
+            <button class="chip" data-tvel="80">80%</button>
+          </div>
+        </div>
+
+        <!-- COMANDOS DIRETOS DO BRAÇO -->
+        <div class="check-row">
+          <label>
+            Peça:
+            <select id="selTmPeca">
+              <option value="P1">P1</option>
+              <option value="P2">P2</option>
+              <option value="P3">P3</option>
+            </select>
+          </label>
+          <label>
+            <input id="chkExigirC4" type="checkbox" checked />
+            Exigir Pioneer alinhado em C4
+          </label>
+        </div>
+
+        <div class="btn-grid-3">
+          <button id="btnTmEsq" class="btn btn-primary">Deixar na ESQUERDA</button>
+          <button id="btnTmDir" class="btn btn-primary">Deixar na DIREITA</button>
+          <button id="btnTmHome" class="btn btn-cyan">Ir p/ HOME</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/view3d.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

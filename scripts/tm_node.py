@@ -13,13 +13,15 @@ Roteiro (sempre pelas pre-poses; todas obrigatorias):
 Feedback 'etapa': IR_PRE_PICK -> PICK_STARTED -> PICK_CLEAR -> IR_PLACE -> PLACING -> HOME
 Publica ~estado (std_msgs/String, latched, 2 Hz): HOME | OCUPADO | FORA_DE_HOME.
 """
+import json
 import os
 import sys
 
 import actionlib
 import rospy
 import yaml
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
+from std_srvs.srv import Trigger, TriggerResponse
 
 from celula_integrada.msg import (TransferPieceAction, TransferPieceFeedback,
                                   TransferPieceResult)
@@ -103,7 +105,14 @@ class TMNode(object):
             rospy.logwarn("Gripper SIMULADO (apenas log).")
 
         self.ocupado = False
+        self.etapa_atual = "IDLE"
+        self.acao_atual = "Aguardando em Home"
+        self.pose_alvo = "home"
+        self.garra_estado = "aberta"
         self.estado_pub = rospy.Publisher("~estado", String, queue_size=1, latch=True)
+        self.telemetria_pub = rospy.Publisher("~telemetria", String, queue_size=1, latch=True)
+        rospy.Subscriber("~set_vel_scaling", Float32, self._set_vel_cb, queue_size=1)
+        self.srv_home = rospy.Service("~ir_home", Trigger, self._srv_ir_home)
 
         self.server = actionlib.SimpleActionServer(
             "transfer_piece", TransferPieceAction, self.execute, auto_start=False)
@@ -122,9 +131,14 @@ class TMNode(object):
         return nome in self.poses
 
     def ir_para(self, nome):
+        self.pose_alvo = nome
+        self.acao_atual = "Movendo para %s" % nome
+        self._publicar_estado()
         if self.group is None:
             rospy.loginfo("[simulado] movendo para %s", nome)
-            rospy.sleep(self.tempo_etapa)
+            rospy.sleep(max(0.2, self.tempo_etapa * (0.2 / max(0.05, self.vel_scaling))))
+            self.acao_atual = "Em %s" % nome
+            self._publicar_estado()
             return True
         if self.exigir_gravadas and nome not in self.gravadas:
             rospy.logerr("Pose '%s' nao foi ensinada (rosrun celula_integrada gravar_pose.py %s); "
@@ -182,7 +196,56 @@ class TMNode(object):
             rospy.logerr("Braco nao chegou em '%s' em %.0f s.", nome, self.timeout_chegada)
             return False
         rospy.loginfo("Chegou em '%s'.", nome)
+        self.acao_atual = "Em %s" % nome
+        self._publicar_estado()
         return True
+
+    def _set_vel_cb(self, msg):
+        v = max(0.05, min(1.0, float(msg.data)))
+        self.vel_scaling = v
+        self.acc_scaling = v
+        if self.group is not None:
+            try:
+                self.group.set_max_velocity_scaling_factor(v)
+                self.group.set_max_acceleration_scaling_factor(v)
+            except Exception as e:
+                rospy.logwarn("Falha ao ajustar escala de velocidade no MoveIt: %s", e)
+        rospy.loginfo("Escala de velocidade do TM ajustada para %.0f%%", v * 100.0)
+        self._publicar_estado()
+
+    def _srv_ir_home(self, _req):
+        if self.ocupado:
+            return TriggerResponse(success=False,
+                                   message="Braco ocupado; cancele/emergencia antes de resetar")
+        if self.exigir_gravadas and self.group is not None and "home" not in self.gravadas:
+            return TriggerResponse(success=False, message="Pose 'home' nao ensinada")
+        self.ocupado = True
+        self.etapa_atual = "RESET_HOME"
+        self.acao_atual = "Retornando para Home"
+        self._publicar_estado()
+        try:
+            if self.group is None:
+                ok = self.ir_para("home")
+            else:
+                nomes = self.group.get_active_joints()
+                atual = dict(zip(nomes, self.group.get_current_joint_values()))
+                seq = seg.saida_segura_home(atual, self.poses)
+                ok = True
+                for alvo in seq:
+                    if alvo in self.poses and not self.ir_para(alvo):
+                        ok = False
+                        break
+            self.etapa_atual = "IDLE" if ok else "ERRO"
+            self.acao_atual = "Aguardando em Home" if ok else "Falha ao retornar para Home"
+            return TriggerResponse(success=ok,
+                                   message="Braco em home" if ok else "Falha ao levar braco para home")
+        except Exception as e:
+            self.etapa_atual = "ERRO"
+            self.acao_atual = "Erro no reset: %s" % e
+            return TriggerResponse(success=False, message=str(e))
+        finally:
+            self.ocupado = False
+            self._publicar_estado()
 
     def _set_io(self, estado):
         g = self.cfg["gripper"]
@@ -200,10 +263,18 @@ class TMNode(object):
         rospy.sleep(g.get("tempo_acionamento", 0.8))
 
     def fechar_gripper(self):
+        self.acao_atual = "Fechando garra"
+        self._publicar_estado()
         self._set_io(self.cfg["gripper"]["fechar_estado"])
+        self.garra_estado = "fechada"
+        self._publicar_estado()
 
     def abrir_gripper(self):
+        self.acao_atual = "Abrindo garra"
+        self._publicar_estado()
         self._set_io(self.cfg["gripper"]["abrir_estado"])
+        self.garra_estado = "aberta"
+        self._publicar_estado()
 
     # --------------------------------------------------------------- action
     def execute(self, goal):
@@ -215,8 +286,11 @@ class TMNode(object):
         def etapa(nome):
             if self.server.is_preempt_requested():
                 raise Preemptado()
+            self.etapa_atual = nome
+            self.acao_atual = "Etapa %s (%s -> %s)" % (nome, goal.peca, goal.destino)
             fb.etapa = nome
             self.server.publish_feedback(fb)
+            self._publicar_estado()
             rospy.loginfo("etapa: %s", nome)
 
         def mover(nome):
@@ -252,16 +326,25 @@ class TMNode(object):
                     mover(valor)
         except Preemptado:
             rospy.logwarn("Missao do TM preemptada; voltando para home pela pre-pose.")
-            self._voltar_home(ultima["pose"], goal.destino)
+            self.etapa_atual = "PREEMPTADO"
+            self.acao_atual = "Cancelado; voltando para Home"
+            self._publicar_estado()
+            em_home = self._voltar_home(ultima["pose"], goal.destino)
+            self.etapa_atual = "IDLE" if em_home else "ERRO"
+            self.acao_atual = "Aguardando em Home" if em_home else "Cancelado fora de Home"
             res.success, res.message = False, "preemptado"
             self.server.set_preempted(res)
             return
         except Exception as e:
             rospy.logerr("TM abortado: %s. Voltando para home pela pre-pose.", e)
+            self.etapa_atual = "ERRO"
+            self.acao_atual = "Erro (%s); voltando para Home" % e
+            self._publicar_estado()
             rospy.sleep(1.0)    # deixa o braco/driver assentar antes do movimento de retorno
             em_home = self._voltar_home(ultima["pose"], goal.destino)
             res.success = False
             res.message = "%s; braco %s" % (e, "voltou para home" if em_home else "NAO voltou para home")
+            self.acao_atual = "Abortado (em Home)" if em_home else "Abortado (FORA de Home)"
             if not em_home:
                 rospy.logerr("O braco NAO conseguiu voltar para home: leve-o pelo TMflow ou "
                              "com 'rosrun celula_integrada testar_pose.py home'.")
@@ -269,7 +352,11 @@ class TMNode(object):
             return
         finally:
             self.ocupado = False
+            self._publicar_estado()
 
+        self.etapa_atual = "IDLE"
+        self.acao_atual = "Aguardando em Home"
+        self._publicar_estado()
         res.success, res.message = True, "peca %s depositada (%s)" % (goal.peca, goal.destino)
         self.server.set_succeeded(res)
 
@@ -309,6 +396,19 @@ class TMNode(object):
             except Exception:
                 estado = "FORA_DE_HOME"
         self.estado_pub.publish(String(estado))
+        tele = {
+            "estado": estado,
+            "ocupado": bool(self.ocupado),
+            "etapa": self.etapa_atual,
+            "acao": self.acao_atual,
+            "pose_alvo": self.pose_alvo,
+            "garra": self.garra_estado,
+            "vel_scaling": round(float(self.vel_scaling), 3),
+            "acc_scaling": round(float(self.acc_scaling), 3),
+            "modo": self.modo,
+            "simular_gripper": bool(self.simular_gripper),
+        }
+        self.telemetria_pub.publish(String(json.dumps(tele)))
 
 
 if __name__ == "__main__":
