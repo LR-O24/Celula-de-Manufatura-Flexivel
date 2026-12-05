@@ -202,7 +202,10 @@ class Maestro(object):
         x, y, th = self.locais[nome]
         g = MoveBaseGoal()
         g.target_pose.header.frame_id = "map"
-        g.target_pose.header.stamp = rospy.Time.now()
+        # Time(0) = "transformacao mais recente": a meta e um ponto fixo no mapa, entao nao
+        # depende do relogio da maquina do Maestro (diferenca de relogio entre PCs fazia o
+        # move_base recusar a meta com "extrapolation into the past").
+        g.target_pose.header.stamp = rospy.Time(0)
         g.target_pose.pose.position.x = x
         g.target_pose.pose.position.y = y
         q = tft.quaternion_from_euler(0, 0, th)
