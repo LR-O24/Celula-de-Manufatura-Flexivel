@@ -19,6 +19,8 @@
     <param name="mapa"           value="$(find celula_integrada)/maps/arena.yaml"/>
     <param name="web"            value="$(find celula_integrada)/web"/>
     <param name="dwa_ns"         value="/move_base/DWAPlannerROS"/>
+    <!-- IHM isolada (sem Maestro): o "Plano completo" pode rodar pela propria IHM (sem CSV) -->
+    <param name="permitir_plano_sem_maestro" value="true"/>
   </node>
 
   <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz"

@@ -1010,6 +1010,10 @@ class RosCelulaBackend(CelulaBackendBase):
         self.srv_maestro_iniciar = rospy.ServiceProxy("/maestro/iniciar", Trigger)
         # mesmo limite de covariancia do Maestro na validacao de C4 (m^2)
         self.cov_max_validacao = float(rospy.get_param("~cov_max_validacao", 0.05))
+        # Sem o Maestro no ar, o 'Plano completo' so roda pela propria IHM se permitido
+        # (ihm.launch isolada). Na estacao do Maestro isso esconderia falhas (ex.: tm_node
+        # fora do ar) e geraria uma bateria SEM o CSV do Maestro.
+        self.permitir_plano_sem_maestro = bool(rospy.get_param("~permitir_plano_sem_maestro", False))
 
         self.dwa = None
         self.chaves_vel = []
@@ -1598,6 +1602,16 @@ class RosCelulaBackend(CelulaBackendBase):
         try:
             self.rospy.wait_for_service("/maestro/iniciar", timeout=1.0)
         except Exception:
+            if not self.permitir_plano_sem_maestro:
+                with self.lock:
+                    tm_ok = bool(self.conexoes.get("tm_action_ok"))
+                    mb_ok = bool(self.conexoes.get("move_base_ok"))
+                faltando = [n for n, ok in (("tm_node (transfer_piece)", tm_ok), ("move_base", mb_ok)) if not ok]
+                msg = ("Maestro nao esta pronto (/maestro/iniciar indisponivel). " +
+                       ("Fora do ar: %s. " % ", ".join(faltando) if faltando else "") +
+                       "O Maestro so fica pronto depois de conectar ao move_base e ao tm_node.")
+                self.registrar_evento("MAESTRO", "erro", msg)
+                return False, msg
             self.registrar_evento("IHM", "aviso",
                                   "Maestro nao encontrado: executando o plano pela propria IHM (SEM o CSV do Maestro)")
             return CelulaBackendBase.cmd_plano_completo(self)
@@ -1677,6 +1691,15 @@ class RosCelulaBackend(CelulaBackendBase):
 class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        # Navegador que parou de ler o stream (aba em segundo plano, celular bloqueado,
+        # Wi-Fi caiu) gera timeout / broken pipe nessa conexao. E normal e so afeta esse
+        # cliente: nao imprime o traceback que poluia o terminal do Maestro.
+        tipo = sys.exc_info()[0]
+        if tipo is not None and issubclass(tipo, (socket.timeout, socket.error, IOError)):
+            return
+        HTTPServer.handle_error(self, request, client_address)
 
 
 def criar_handler(backend, pasta_web):

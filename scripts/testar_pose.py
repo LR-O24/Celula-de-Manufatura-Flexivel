@@ -80,7 +80,7 @@ def main():
     import moveit_commander
     moveit_commander.roscpp_initialize(sys.argv)
     rospy.init_node("testar_pose", anonymous=True)
-    grupo = moveit_commander.MoveGroupCommander("tmr_arm")
+    grupo = seg.conectar_move_group(moveit_commander, "tmr_arm")
     grupo.set_max_velocity_scaling_factor(vel)
     grupo.set_max_acceleration_scaling_factor(vel)
     grupo.set_planning_time(10.0)

@@ -80,7 +80,7 @@ class TMNode(object):
             import moveit_commander
             moveit_commander.roscpp_initialize(sys.argv)
             nome_grupo = rospy.get_param("~grupo", self.cfg.get("grupo_moveit", "tmr_arm"))
-            self.group = moveit_commander.MoveGroupCommander(nome_grupo)
+            self.group = seg.conectar_move_group(moveit_commander, nome_grupo)
             self.group.set_max_velocity_scaling_factor(self.cfg.get("vel_scaling", 0.2))
             self.group.set_max_acceleration_scaling_factor(self.cfg.get("acc_scaling", 0.2))
             self.group.set_planning_time(self.cfg.get("planning_time", 10.0))

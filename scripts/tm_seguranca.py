@@ -142,6 +142,28 @@ def saida_segura_home(atual, poses, limiar_abaixado_rad=math.radians(15.0)):
     return seq
 
 
+# ------------------------------------------------- conexao com o MoveIt
+def conectar_move_group(moveit_commander, nome_grupo, espera_s=10.0):
+    """Cria o MoveGroupCommander esperando o move_group subir.
+
+    O padrao do moveit_commander e esperar so 5 s: na VM o move_group leva 10-20 s
+    para carregar e o no morria com "Unable to connect to move_group action server".
+    Aqui tenta de novo indefinidamente (ate o shutdown), avisando no log."""
+    import rospy
+    tentativa = 0
+    while not rospy.is_shutdown():
+        tentativa += 1
+        try:
+            try:
+                return moveit_commander.MoveGroupCommander(nome_grupo, wait_for_servers=espera_s)
+            except TypeError:   # moveit_commander sem o argumento wait_for_servers
+                return moveit_commander.MoveGroupCommander(nome_grupo)
+        except RuntimeError as e:
+            rospy.logwarn("Aguardando o move_group (MoveIt) subir... tentativa %d (%s)", tentativa, e)
+            rospy.sleep(1.0)
+    raise rospy.ROSInterruptException("shutdown antes de conectar ao move_group")
+
+
 # --------------------------------------------- esperar o braco chegar/parar
 # O driver do TM conclui a action de trajetoria quando ENVIA os pontos ao
 # controlador, nao quando o braco CHEGA (e com o % de velocidade do TMflow o braco
