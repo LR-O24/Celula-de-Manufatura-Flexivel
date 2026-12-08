@@ -5,6 +5,12 @@ produção, ordena as missões por prioridade e sincroniza um robô móvel (Pion
 manipulador (TM com MoveIt!), com validação geométrica da pose no posto de entrega, handshake concorrente e
 log CSV de rastreabilidade.
 
+> **Vai ligar a célula e rodar um teste?** Siga o **[guia de teste e apresentação](docs/GUIA_TESTE.md)**. Comece a
+> sessão no notebook/VM com:
+> ```bash
+> source ~/catkin_ws/src/celula_integrada/env/configurar_sessao.sh <IP_DESTE_NOTEBOOK>
+> ```
+
 A navegação reaproveita o trabalho anterior
 ([SLAM e navegação por waypoints multi-PC](https://github.com/LR-O24/SLAM-Mapeamento-F-sico-e-Navega-o-por-Waypoints-em-Arquitetura-Distribu-da-Multi-PC-)):
 o footprint medido, a configuração do LMS291, do gmapping e do DWA, a rede multi-PC e o navegador de waypoints. A arena
@@ -400,7 +406,8 @@ action/TransferPiece.action      interface Maestro ↔ TM
 config/plano_producao.yaml       locais, catálogo de peças e plano
 config/poses_tm.yaml             poses articulares do TM + garra
 config/nav/                      move_base, costmaps, DWA, gmapping (Pioneer + LMS291)
-env/                             variáveis de rede (robô = master) e sincronização de relógio
+env/                             rede (robô = master), configurar_sessao.sh (IP do notebook do dia) e relógio
+docs/GUIA_TESTE.md               roteiro do zero para ligar a célula e rodar o teste pela IHM
 launch/robo_*.launch             PC do Pioneer (bringup, navegação, completo)
 launch/estacao_maestro.launch    Notebook 1 (Maestro + RViz + IHM)
 launch/ihm.launch                IHM Online isolada (supervisão e controle manual/missão)
