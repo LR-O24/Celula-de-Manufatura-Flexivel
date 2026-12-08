@@ -397,15 +397,9 @@ Inicie por `home` (a mais próxima da posição de repouso), em seguida `pre_pic
 `place_esquerda` → `home` → `place_direita` → `home`, sempre com alguém junto ao botão de emergência. Somente depois
 execute o ciclo completo com o `tm_node`.
 
-## Roteiro do vídeo (até 4 min)
+## Video demonstrativo
 
-1. Terminal do Maestro exibindo `fila_ordenada` ao lado do YAML (ordenação por prioridade).
-2. Percurso com P1 (0,5 m/s) e com P2 (0,3 m/s). Exibir no log `velocidade_max aplicada=` e `vel_max_obs=` na chegada.
-3. Chegada em C4: linhas `VALIDA_POSE fora_tolerancia → correcao_fina → ok` (erro em cm e em graus).
-4. Handshake: o Pioneer deixa C4 enquanto o braço transporta a peça até a mesa (`LIBERADO` e em seguida `TM conclusao`).
-5. Uma pessoa se coloca à frente do Pioneer: costmap local no RViz e desvio. Faça isso **na sala da direita**; no
-   corredor de ~1 m não há espaço para contornar, e o robô apenas para e aguarda.
-6. Encerramento: `analisar_log.py --plot` com os tempos de ciclo.
+(https://www.youtube.com/watch?v=k7GgSYRnVUQ)
 
 ## Estrutura
 
